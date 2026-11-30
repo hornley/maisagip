@@ -281,12 +281,12 @@ def test_metadata_revisions_preserve_legacy_appearance_csv_and_export_contents(a
     assert loaded.json()["appearance_state"] == "plump_appearance"
     saved = annotator.put(
         "/annotation/ears/ear001/annotation",
-        json={"appearance_state": "semi_dry_appearance", "kernel_uniformity": "uniform", "grading_class": "Class I"},
+        json={"appearance_state": "semi_dry_appearance", "kernel_uniformity": "semi_uniform", "grading_class": "Class I"},
         headers=_headers(sam_auth, loaded.headers["etag"]),
     )
     assert saved.status_code == 200, saved.text
     assert appearance.read_text(encoding="utf-8").startswith("ear_id,appearance_state,kernel_uniformity\n")
-    assert "ear001,semi_dry_appearance,uniform" in appearance.read_text(encoding="utf-8")
+    assert "ear001,semi_dry_appearance,semi_uniform" in appearance.read_text(encoding="utf-8")
     assert (raw / "grading_class.csv").read_text(encoding="utf-8").splitlines() == [
         "ear_id,grading_class", "ear001,Class I"
     ]

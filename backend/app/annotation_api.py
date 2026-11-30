@@ -17,7 +17,7 @@ from training.validate_dataset import check_label_lines, ear_id as parse_ear_id,
 router = APIRouter(prefix="/annotation", tags=["annotation"])
 
 APPEARANCE_STATES = {"", "plump_appearance", "semi_dry_appearance", "dry_appearance"}
-KERNEL_UNIFORMITIES = {"", "uniform", "irregular"}
+KERNEL_UNIFORMITIES = {"", "uniform", "semi_uniform", "irregular"}
 GRADING_CLASSES = {"", "Extra Class", "Class I", "Class II", "Reject"}
 
 
