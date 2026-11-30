@@ -1,5 +1,60 @@
 # Maisagip
 
+## Group annotation server (Linux)
+
+The annotation server is a separate, restricted FastAPI app for group dataset work. It serves the Dataset workspace, login, and the authentication, annotation, and dataset APIs. It does not expose inspection, reports, history, or model inference.
+
+Install the project into the dedicated Harley checkout and virtual environment:
+
+```bash
+cd /home/harley/Documents/maisagip
+/usr/bin/python3 -m venv /home/harley/.venvs/maisagip
+/home/harley/.venvs/maisagip/bin/pip install -r requirements.txt
+```
+
+Create the private config directory, a random signing key, and the environment file. Keep both files readable only by your account (`0600`); never put the signing key in the repository or service unit. The DB path below keeps shared annotation state in the project dataset.
+
+```bash
+install -d -m 0700 /home/harley/.config/maisagip
+umask 077
+python -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/harley/.config/maisagip/session.key
+chmod 0600 /home/harley/.config/maisagip/session.key
+cat > /home/harley/.config/maisagip/annotation.env <<'EOF'
+MAISAGIP_ANNOTATION_SECRET_FILE=/home/harley/.config/maisagip/session.key
+MAISAGIP_ANNOTATION_DB=/home/harley/Documents/maisagip/data/annotation.sqlite3
+EOF
+chmod 0600 /home/harley/.config/maisagip/annotation.env
+```
+
+Create the owner once, locally on Harley, then add individual annotator accounts. These commands prompt for passwords; do not pass passwords as command-line arguments:
+
+```bash
+cd /home/harley/Documents/maisagip
+/home/harley/.venvs/maisagip/bin/python -m backend.app.manage_accounts bootstrap-owner OWNER_USERNAME
+/home/harley/.venvs/maisagip/bin/python -m backend.app.manage_accounts create-annotator ANNOTATOR_USERNAME
+/home/harley/.venvs/maisagip/bin/python -m backend.app.manage_accounts disable-account USERNAME
+/home/harley/.venvs/maisagip/bin/python -m backend.app.manage_accounts reset-password USERNAME
+```
+
+Install and start the user service:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp ops/maisagip-annotation.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now maisagip-annotation.service
+systemctl --user status maisagip-annotation.service
+journalctl --user -u maisagip-annotation.service -f
+```
+
+The app listens only on `127.0.0.1:18080`. After checking the service locally, publish that port through Tailscale Funnel on HTTPS port `10000`:
+
+```bash
+tailscale funnel --https=10000 http://127.0.0.1:18080
+```
+
+Groupmates sign in at `https://<your-machine>.<your-tailnet>.ts.net:10000` using their own accounts. Tailscale must stay running on Harley while they need access. Do not use Funnel to publish ports 443 or 8443; those are used by other services on this machine.
+
 A Hybrid Deep Learning Framework for Corn Ear Quality Grading and Defect Detection Using Computer Vision (CS 307 Thesis 1).
 
 Full pipeline: FastAPI backend, YOLO11s-seg ear instance segmentation, EfficientNetV2-S variety classification, YOLO11s defect detection, multi-view ear merge, PNS/BAFS-based coverage rule engine, mobile-responsive web frontend, training harness, and evaluation scripts. Missing model weights use the documented demo or unavailable providers.
