@@ -463,7 +463,7 @@ function annotationEditor(ear, annotation) {
     <div class="metadata-fields">
       ${select("grading_class", "Grading class", [["", "Not graded"], ["Extra Class", "Extra Class"], ["Class I", "Class I"], ["Class II", "Class II"], ["Reject", "Reject"]])}
       ${select("appearance_state", "Appearance", [["", "Not recorded"], ["plump_appearance", "Plump"], ["semi_dry_appearance", "Semi-dry"], ["dry_appearance", "Dry"]])}
-      ${select("kernel_uniformity", "Kernel uniformity", [["", "Not recorded"], ["uniform", "Uniform"], ["irregular", "Irregular"]])}
+      ${select("kernel_uniformity", "Kernel uniformity", [["", "Not recorded"], ["uniform", "Uniform"], ["semi_uniform", "Semi-uniform"], ["irregular", "Irregular"]])}
       <button type="button" class="primary small metadata-save" data-ear="${earId}">Save ear notes</button>
     </div>
   </section>`;

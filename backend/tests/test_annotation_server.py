@@ -1,3 +1,4 @@
+from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from backend.app import annotation_server
@@ -49,3 +50,21 @@ def test_dataset_api_requires_authentication_before_route_execution(monkeypatch)
     response = client.get("/dataset/stats")
     assert response.status_code == 401
     assert response.json() == {"detail": "Authentication required."}
+
+
+def test_dataset_router_includes_only_reviewed_routes():
+    source_specific = APIRouter(prefix="/dataset")
+
+    @source_specific.put("/ears/{ear_id}/appearance-state")
+    def appearance_state(ear_id: str):
+        return {"ear_id": ear_id}
+
+    routes = annotation_server._reviewed_dataset_routes(
+        [*annotation_server.dataset_router.routes, *source_specific.routes]
+    )
+    selected = {(route.path, method) for route in routes for method in route.methods}
+
+    assert ("/dataset/ears/{ear_id}/appearance-state", "PUT") not in selected
+    assert ("/dataset/ears/{ear_id}/labels/{view}", "PUT") in selected
+    assert ("/dataset/ears/{ear_id}/views/{view}/image", "GET") in selected
+    assert ("/dataset/ground-truth", "GET") in selected

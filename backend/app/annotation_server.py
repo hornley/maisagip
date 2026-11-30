@@ -1,7 +1,7 @@
 """Small, annotation-only ASGI application for the group dataset workspace."""
 import re
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -13,6 +13,36 @@ from .dataset_api import router as dataset_router
 
 _ASSETS = {"styles.css", "dataset.js", "login.js"}
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+# Keep the annotation app's dataset surface explicit. A source checkout can
+# carry extra routes, so including its entire router would silently publish
+# endpoints that have not been reviewed for collaboration access.
+_DATASET_ROUTE_METHODS = {
+    ("/dataset/stats", "GET"),
+    ("/dataset/ears", "GET"),
+    ("/dataset/validate", "GET"),
+    ("/dataset/ears", "POST"),
+    ("/dataset/bulk-ears", "POST"),
+    ("/dataset/ears/{ear_id}/labels", "POST"),
+    ("/dataset/ears/{ear_id}/labels/bulk", "PUT"),
+    ("/dataset/ears/{ear_id}/labels/{view}", "PUT"),
+    ("/dataset/ears/{ear_id}/labels/bulk", "POST"),
+    ("/dataset/ears/{ear_id}/views/{view}/image", "GET"),
+    ("/dataset/ears/{ear_id}/views/{view}/label", "GET"),
+    ("/dataset/ears/{ear_id}", "DELETE"),
+    ("/dataset/ground-truth", "GET"),
+    ("/dataset/ground-truth", "PUT"),
+    ("/dataset/split", "POST"),
+}
+
+
+def _reviewed_dataset_routes(routes):
+    return [
+        route
+        for route in routes
+        if route.methods
+        and all((route.path, method) in _DATASET_ROUTE_METHODS for method in route.methods)
+    ]
 
 
 def _allowed_host(value: str) -> bool:
@@ -44,7 +74,9 @@ app.add_middleware(AuthMiddleware)
 app.add_middleware(HostValidationMiddleware)
 app.include_router(auth_router)
 app.include_router(annotation_router)
-app.include_router(dataset_router)
+reviewed_dataset_router = APIRouter()
+reviewed_dataset_router.routes.extend(_reviewed_dataset_routes(dataset_router.routes))
+app.include_router(reviewed_dataset_router)
 
 
 def _page(name: str) -> HTMLResponse:
