@@ -1,6 +1,6 @@
 # Group Annotation Server Design
 
-**Status:** Design direction approved by the user on 2026-11-30; written-spec review is pending.
+**Status:** Approved by the user on 2026-11-30; implementation planning is authorized.
 
 ## Goal
 
