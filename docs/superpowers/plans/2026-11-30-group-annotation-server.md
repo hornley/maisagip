@@ -38,15 +38,13 @@
 ## Execution order
 
 ```text
-Parallel first batch:
-  Task 1: authentication and SQLite schema
-  Task 4: annotation-only app shell, service unit, and operator documentation
+Task 1: authentication and SQLite schema
                ↓
 Task 2: assignment API, access control, conditional label writes
                ↓
 Task 3: role-aware Dataset UI
                ↓
-Task 4 integration and route-surface check
+Task 4: annotation-only app, service unit, and operator documentation
                ↓
 Task 5: integrated review and required checks
                ↓
@@ -57,7 +55,7 @@ Task 7: transfer, overlay merged server code, configure service and Funnel
 Task 8: verify live workspace and record closeout
 ```
 
-Tasks 1 and 4 can be delegated together after agreeing on the module contract: `auth_api.router`, `annotation_api.router`, `dataset_api.router`, an `AuthMiddleware` class in `auth.py`, and the shared `request.state.actor` shape `{id, username, role}`. Task 4 owns only `annotation_server.py`, the systemd unit, README instructions, and its app-surface test. Task 2 depends on Task 1's schema/auth interfaces; Task 3 depends on Tasks 1–2. Re-run Task 4's route-surface test after Tasks 2 and 3 are integrated. Shared GitHub operations and remote state changes remain coordinator-owned.
+The code tasks are sequential because each later task imports or modifies interfaces created by the previous one: Task 2 uses Task 1's DB/auth interfaces; Task 3 uses Tasks 1–2 APIs; Task 4 imports all three routers and owns only `annotation_server.py`, the systemd unit, README instructions, and its app-surface test. Shared GitHub operations and remote state changes remain coordinator-owned.
 
 ### Task 1: Authentication, revocable sessions, and account bootstrap
 
