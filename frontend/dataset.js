@@ -15,6 +15,15 @@ const validateBtn = document.getElementById("validate-btn");
 const earsBody = document.querySelector("#ears-table tbody");
 const gtBody = document.querySelector("#gt-table tbody");
 const earsCountEl = document.getElementById("ears-count");
+const workspaceFilters = document.getElementById("workspace-filters");
+const statusFilter = document.getElementById("status-filter");
+const sessionControls = document.getElementById("session-controls");
+const sessionIdentity = document.getElementById("session-identity");
+const logoutButton = document.getElementById("logout-button");
+const pageSubtitle = document.getElementById("page-subtitle");
+const workspaceHint = document.getElementById("workspace-hint");
+const annotationExportButton = document.getElementById("annotation-export");
+const annotatorReloadButton = document.getElementById("annotator-reload");
 const VIEW_ANGLES = ["0°", "90°", "180°", "270°"];
 const bulkForm = document.getElementById("bulk-form");
 const bulkVariety = document.getElementById("bulk-variety");
@@ -88,6 +97,47 @@ const annotatorState = {
 
 let earsData = [];
 let gtRowsData = [];
+let workspaceByEar = new Map();
+let activeAnnotators = [];
+let sessionActor = null;
+let csrfToken = null;
+let localOwnerMode = false;
+
+class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+}
+
+function isOwner() {
+  return localOwnerMode || sessionActor?.role === "owner";
+}
+
+function isCollaborative() {
+  return !localOwnerMode && Boolean(sessionActor);
+}
+
+function mutationHeaders(headers = {}) {
+  const result = new Headers(headers);
+  if (isCollaborative()) result.set("X-CSRF-Token", csrfToken || "");
+  return result;
+}
+
+async function apiFetch(url, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  const next = { ...options };
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    next.headers = mutationHeaders(options.headers || {});
+  }
+  return fetch(url, next);
+}
 
 function showError(message) {
   errorEl.textContent = message;
@@ -112,24 +162,105 @@ async function readBody(res) {
 async function expectOk(res) {
   const { data, text } = await readBody(res);
   if (!res.ok) {
-    const detail = (data && data.detail) || text || `HTTP ${res.status}`;
-    throw new Error(detail);
+    if (res.status === 401 && isCollaborative()) window.location.replace("/login");
+    let detail = (data && data.detail) || text || `HTTP ${res.status}`;
+    if (res.status === 409) {
+      if (detail && typeof detail === "object" && Array.isArray(detail.incomplete_views)) {
+        const views = detail.incomplete_views.map((view) => `view ${view}`).join(", ");
+        detail = `${detail.message || "Some views need a valid corn ear box."}${views ? ` Incomplete: ${views}.` : ""}`;
+      } else {
+        detail = "This view changed after you opened it. Your drawings are still here; reload the latest view before saving again.";
+      }
+    }
+    throw new ApiError(typeof detail === "string" ? detail : detail.message || JSON.stringify(detail), res.status);
   }
   return data;
 }
 
 async function loadAll() {
   clearError();
-  const [stats, ears, gt] = await Promise.all([
-    expectOk(await fetch("/dataset/stats")),
-    expectOk(await fetch("/dataset/ears")),
-    expectOk(await fetch("/dataset/ground-truth")),
-  ]);
-  earsData = ears;
+  if (!localOwnerMode && !sessionActor) {
+    const authResponse = await fetch("/auth/me", { cache: "no-store" });
+    if (authResponse.status === 404) {
+      // The legacy local inspection server does not mount auth routes.
+      localOwnerMode = true;
+    } else if (authResponse.status === 401) {
+      window.location.replace("/login");
+      return;
+    } else {
+      sessionActor = await expectOk(authResponse);
+      csrfToken = (await expectOk(await fetch("/auth/csrf", { cache: "no-store" }))).csrf_token;
+    }
+    configureWorkspace();
+  }
+  const owner = isOwner();
+  const requests = [
+    apiFetch("/dataset/stats").then(expectOk),
+    apiFetch("/dataset/ears").then(expectOk),
+    isCollaborative() ? apiFetch("/annotation/workspace").then(expectOk) : Promise.resolve({ ears: [] }),
+    owner ? apiFetch("/dataset/ground-truth").then(expectOk) : Promise.resolve({ rows: [] }),
+    owner && isCollaborative() ? apiFetch("/annotation/assignments").then(expectOk) : Promise.resolve([]),
+    owner && isCollaborative() ? apiFetch("/auth/annotators").then(expectOk) : Promise.resolve([]),
+  ];
+  const [stats, datasetEars, workspace, gt, assignments, annotators] = await Promise.all(requests);
+  const byEar = new Map((workspace.ears || []).map((ear) => [ear.ear_id, ear]));
+  workspaceByEar = byEar;
+  activeAnnotators = annotators.filter((annotator) => !annotator.disabled);
+  const assignmentByEar = new Map(assignments.map((assignment) => [assignment.ear_id, assignment]));
+  const merged = new Map();
+  for (const ear of datasetEars) merged.set(ear.ear_id, { ...ear });
+  for (const [earId, record] of byEar) {
+    const existing = merged.get(earId) || { ear_id: earId, variety: "" };
+    const presentViews = record.views || [];
+    const labeledViews = (record.labels || []).filter((label) => label.labeled).map((label) => label.view);
+    merged.set(earId, {
+      ...existing,
+      ear_id: earId,
+      views: presentViews,
+      labels: labeledViews,
+      status: record.status,
+      assignment: assignmentByEar.get(earId) || record,
+      annotation: record.annotation,
+      annotationEtag: record.annotation_etag,
+      labelEtags: Object.fromEntries((record.labels || []).map((label) => [label.view, label.etag])),
+      labelValidity: Object.fromEntries((record.labels || []).map((label) => [label.view, label.valid])),
+    });
+  }
+  earsData = [...merged.values()].sort((a, b) => a.ear_id.localeCompare(b.ear_id));
   renderStats(stats);
-  renderEars(ears, gt.rows);
-  renderGroundTruth(gt.rows, ears);
-  populateEarOptions(ears);
+  renderEars(earsData, gt.rows);
+  if (owner) {
+    renderGroundTruth(gt.rows, earsData);
+    populateEarOptions(earsData);
+  }
+}
+
+function configureWorkspace() {
+  const owner = isOwner();
+  document.body.classList.toggle("annotation-mode", isCollaborative());
+  document.querySelectorAll("[data-owner-only]").forEach((element) => element.classList.toggle("hidden", !owner));
+  annotationExportButton.classList.toggle("hidden", !isCollaborative() || !owner);
+  document.querySelectorAll(".ground-truth-column").forEach((element) => element.classList.toggle("hidden", !owner));
+  document.querySelectorAll(".inspect-link").forEach((element) => element.classList.toggle("hidden", isCollaborative()));
+  document.querySelectorAll(".demo-only").forEach((element) => element.classList.toggle("hidden", isCollaborative()));
+  workspaceFilters.classList.toggle("hidden", !isCollaborative());
+  sessionControls.classList.toggle("hidden", !isCollaborative());
+  if (isCollaborative()) {
+    sessionIdentity.textContent = `${sessionActor.username} · ${owner ? "Owner" : "Annotator"}`;
+    document.getElementById("workspace-tagline").textContent = "Annotation field desk";
+    pageSubtitle.textContent = owner
+      ? "Assign complete ears, review progress, and keep every view in one shared field record."
+      : "Work through your assigned ears. Every view stays with the same ear and saves as you go.";
+    document.getElementById("overview-panel").classList.toggle("owner-overview", owner);
+    document.getElementById("ground-truth-panel").classList.toggle("hidden", !owner);
+    document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.remove("hidden"));
+    workspaceHint.textContent = owner
+      ? "Use whole-ear assignments to balance the queue; work stays together across all views."
+      : "Your work is grouped by ear. All views stay together in one assignment.";
+  } else {
+    document.getElementById("ground-truth-panel").classList.remove("hidden");
+    document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.add("hidden"));
+  }
 }
 
 function renderStats(stats) {
@@ -192,47 +323,79 @@ function renderStats(stats) {
 
 function renderEars(ears, gtRows) {
   const gtIds = new Set(gtRows.map((r) => r.ear_id));
-  earsCountEl.textContent = ears.length;
-  if (!ears.length) {
-    earsBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No ears imported yet. Use the form above to add the first one.</td></tr>`;
+  const collaborative = isCollaborative();
+  const owner = isOwner();
+  const status = statusFilter.value;
+  const visibleEars = collaborative && status !== "all" ? ears.filter((ear) => (ear.status || "unassigned") === status) : ears;
+  const colspan = collaborative ? (owner ? 8 : 7) : 6;
+  earsCountEl.textContent = collaborative ? `${visibleEars.length} / ${ears.length}` : ears.length;
+  if (!visibleEars.length) {
+    const emptyText = collaborative
+      ? (status === "all" ? (owner ? "No ears are ready for assignment." : "No ears are assigned to you yet.") : `No ears with ${status.replace("_", " ")} status.`)
+      : "No ears imported yet. Use the form above to add the first one.";
+    earsBody.innerHTML = `<tr><td colspan="${colspan}" class="empty-cell">${emptyText}</td></tr>`;
     return;
   }
-  earsBody.innerHTML = ears
+  earsBody.innerHTML = visibleEars
     .map((e) => {
       const dots = [1, 2, 3, 4]
         .map((n) => `<span class="view-dot ${e.views.includes(n) ? "on" : ""}" title="view ${n}"></span>`)
         .join("");
-      const labels =
-        e.labels.length === e.views.length
-          ? '<span class="badge ok">labeled</span>'
-          : e.labels.length
-            ? `<span class="badge warn">${e.labels.length}/${e.views.length} views</span>`
-            : '<span class="badge danger">no labels</span>';
+      const validCount = e.labelValidity ? Object.values(e.labelValidity).filter(Boolean).length : e.labels.length;
+      const labelCount = e.labelValidity ? Object.keys(e.labelValidity).length : e.views.length;
+      const labels = labelCount && validCount === labelCount
+        ? `<span class="badge ok">${validCount}/${labelCount} ready</span>`
+        : validCount
+          ? `<span class="badge warn">${validCount}/${labelCount} valid</span>`
+          : '<span class="badge danger">no valid labels</span>';
       const gt = gtIds.has(e.ear_id) ? '<span class="badge gt">recorded</span>' : '<span class="badge none">—</span>';
       const annotate = [1, 2, 3, 4]
         .map((n) => annotateCell(e, n))
         .join("");
+      const earStatus = e.status || "unassigned";
+      const statusLabel = earStatus.replace("_", " ");
+      const assignment = e.assignment || {};
+      const assignmentCell = owner
+        ? `<td class="assignment-column ${collaborative ? "" : "hidden"}">
+            <label class="sr-only" for="assign-${escapeHtml(e.ear_id)}">Assign ${escapeHtml(e.ear_id)} to an annotator</label>
+            <select id="assign-${escapeHtml(e.ear_id)}" class="assignment-select" data-ear="${escapeHtml(e.ear_id)}" aria-label="Assign ${escapeHtml(e.ear_id)} to an annotator">
+              <option value="">Unassigned</option>
+              ${activeAnnotators.map((annotator) => `<option value="${annotator.id}" ${Number(assignment.user_id) === Number(annotator.id) ? "selected" : ""}>${escapeHtml(annotator.username)}</option>`).join("")}
+            </select>
+            <button type="button" class="ghost small assignment-save" data-ear="${escapeHtml(e.ear_id)}">Save assignment</button>
+          </td>`
+        : `<td class="assignment-column ${collaborative ? "" : "hidden"}"><span class="assigned-self">Assigned to you</span></td>`;
+      const drawView = (e.views || [])[0] || 1;
+      const allValid = e.views.length > 0 && e.views.every((view) => e.labelValidity?.[view]);
+      const metadata = e.annotation || {};
+      const deleteButton = owner ? `<button type="button" class="ghost small danger ear-delete" data-ear="${escapeHtml(e.ear_id)}">Delete</button>` : "";
+      const completionButton = collaborative
+        ? `<button type="button" class="ghost small complete-ear" data-ear="${escapeHtml(e.ear_id)}" ${allValid ? "" : "disabled"} aria-label="Mark ${escapeHtml(e.ear_id)} complete">${earStatus === "complete" ? "Complete" : "Mark complete"}</button>`
+        : "";
       return `
         <tr>
-          <td class="id-cell">${e.ear_id}</td>
-          <td><span class="variety-tag">${e.variety.replace(/_/g, " ")}</span></td>
+          <td class="id-cell">${escapeHtml(e.ear_id)}</td>
+          <td><span class="variety-tag">${escapeHtml(e.variety || "—").replace(/_/g, " ")}</span></td>
           <td><span class="view-dots">${dots}</span></td>
           <td>${labels}</td>
-          <td>${gt}</td>
+          <td class="collaboration-column ${collaborative ? "" : "hidden"}"><span class="status-pill status-${escapeHtml(earStatus)}">${escapeHtml(statusLabel)}</span></td>
+          ${assignmentCell}
+          ${owner ? `<td class="ground-truth-column">${gt}</td>` : ""}
           <td class="col-action">
             <div class="row-actions">
-              <button type="button" class="primary small canvas-open" data-ear="${e.ear_id}" data-view="${e.views[0] || 1}">Draw boxes</button>
-              <button type="button" class="ghost small toggle-annotate" data-ear="${e.ear_id}">Annotate</button>
-              <button type="button" class="ghost small danger ear-delete" data-ear="${e.ear_id}">Delete</button>
+              <button type="button" class="primary small canvas-open" data-ear="${escapeHtml(e.ear_id)}" data-view="${drawView}">Draw boxes</button>
+              <button type="button" class="ghost small toggle-annotate" data-ear="${escapeHtml(e.ear_id)}">Details</button>
+              ${deleteButton}${completionButton}
             </div>
           </td>
         </tr>
         <tr class="annotate-row hidden" data-ear="${e.ear_id}">
-          <td colspan="6">
+          <td colspan="${colspan}">
+            ${collaborative ? annotationEditor(e, metadata) : ""}
             <div class="annotate-grid">${annotate}</div>
             <div class="annotate-foot">
-              <button type="button" class="ghost small annotate-save-all" data-ear="${e.ear_id}" disabled>Save labels</button>
-              <span class="annotate-status"></span>
+              ${collaborative ? "" : `<button type="button" class="ghost small annotate-save-all" data-ear="${escapeHtml(e.ear_id)}" disabled>Save labels</button>`}
+              <span class="annotate-status" aria-live="polite"></span>
             </div>
           </td>
         </tr>`;
@@ -248,6 +411,11 @@ function annotateCell(e, n) {
   let body;
   if (!hasImage) {
     body = '<span class="badge none">no image</span>';
+  } else if (isCollaborative() && hasLabel) {
+    const validity = e.labelValidity?.[n];
+    body = `<span class="badge ${validity ? "ok" : "warn"}">${validity ? "valid label" : "needs review"}</span>`;
+  } else if (isCollaborative()) {
+    body = '<span class="badge none">not labeled</span>';
   } else if (hasLabel) {
     body = `
       <span class="badge ok">labeled</span>
@@ -276,6 +444,31 @@ function annotateCell(e, n) {
       </div>`;
 }
 
+function annotationEditor(ear, annotation) {
+  const earId = escapeHtml(ear.ear_id);
+  const values = {
+    grading_class: annotation.grading_class || "",
+    appearance_state: annotation.appearance_state || "",
+    kernel_uniformity: annotation.kernel_uniformity || "",
+  };
+  const select = (field, label, options) => `
+    <label class="field annotation-field" for="${field}-${earId}">
+      <span>${label}</span>
+      <select id="${field}-${earId}" data-field="${field}">
+        ${options.map(([value, text]) => `<option value="${escapeHtml(value)}" ${values[field] === value ? "selected" : ""}>${escapeHtml(text)}</option>`).join("")}
+      </select>
+    </label>`;
+  return `<section class="ear-metadata" aria-label="Per-ear annotation for ${earId}">
+    <div class="metadata-heading"><div><span class="field-note">EAR RECORD</span><h3>${earId} · Quality notes</h3></div><span class="metadata-status" aria-live="polite"></span></div>
+    <div class="metadata-fields">
+      ${select("grading_class", "Grading class", [["", "Not graded"], ["Extra Class", "Extra Class"], ["Class I", "Class I"], ["Class II", "Class II"], ["Reject", "Reject"]])}
+      ${select("appearance_state", "Appearance", [["", "Not recorded"], ["plump_appearance", "Plump"], ["semi_dry_appearance", "Semi-dry"], ["dry_appearance", "Dry"]])}
+      ${select("kernel_uniformity", "Kernel uniformity", [["", "Not recorded"], ["uniform", "Uniform"], ["irregular", "Irregular"]])}
+      <button type="button" class="primary small metadata-save" data-ear="${earId}">Save ear notes</button>
+    </div>
+  </section>`;
+}
+
 function wireAnnotate() {
   earsBody.querySelectorAll(".toggle-annotate").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -299,6 +492,15 @@ function wireAnnotate() {
   });
   earsBody.querySelectorAll(".ear-delete").forEach((btn) => {
     btn.addEventListener("click", () => deleteEar(btn));
+  });
+  earsBody.querySelectorAll(".assignment-save").forEach((btn) => {
+    btn.addEventListener("click", () => saveAssignment(btn));
+  });
+  earsBody.querySelectorAll(".metadata-save").forEach((btn) => {
+    btn.addEventListener("click", () => saveEarMetadata(btn));
+  });
+  earsBody.querySelectorAll(".complete-ear").forEach((btn) => {
+    btn.addEventListener("click", () => completeEar(btn));
   });
   earsBody.querySelectorAll(".pv-open").forEach((btn) => {
     btn.addEventListener("click", () => openPreview(btn.dataset.ear, Number(btn.dataset.view)));
@@ -334,12 +536,12 @@ async function attachAllLabels(btn) {
   }
   status.textContent = "Saving…";
   try {
-    const res = await fetch(`/dataset/ears/${encodeURIComponent(earId)}/labels/bulk`, {
+    const res = await apiFetch(`/dataset/ears/${encodeURIComponent(earId)}/labels/bulk`, {
       method: "PUT",
       body: form,
     });
     await expectOk(res);
-    loadAll();
+    await loadAll();
   } catch (err) {
     showError(err.message);
     status.textContent = `Attach failed: ${err.message}`;
@@ -354,12 +556,69 @@ async function deleteEar(btn) {
   clearError();
   btn.disabled = true;
   try {
-    const res = await fetch(`/dataset/ears/${encodeURIComponent(earId)}`, { method: "DELETE" });
+    const res = await apiFetch(`/dataset/ears/${encodeURIComponent(earId)}`, { method: "DELETE" });
     await expectOk(res);
-    loadAll();
+    await loadAll();
   } catch (err) {
     showError(err.message);
     btn.disabled = false;
+  }
+}
+
+async function saveAssignment(button) {
+  const row = button.closest("tr");
+  const select = row.querySelector(".assignment-select");
+  const earId = button.dataset.ear;
+  button.disabled = true;
+  try {
+    const response = await apiFetch(`/annotation/assignments/${encodeURIComponent(earId)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user_id: select.value ? Number(select.value) : null }),
+    });
+    await expectOk(response);
+    await loadAll();
+  } catch (error) {
+    showError(error.message);
+    button.disabled = false;
+  }
+}
+
+async function saveEarMetadata(button) {
+  const panel = button.closest(".ear-metadata");
+  const earId = button.dataset.ear;
+  const data = earsData.find((ear) => ear.ear_id === earId);
+  const status = panel.querySelector(".metadata-status");
+  const payload = Object.fromEntries([...panel.querySelectorAll("[data-field]")].map((select) => [select.dataset.field, select.value]));
+  button.disabled = true;
+  status.textContent = "Saving…";
+  status.classList.remove("bad");
+  try {
+    const response = await apiFetch(`/annotation/ears/${encodeURIComponent(earId)}/annotation`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "If-Match": data.annotationEtag || "" },
+      body: JSON.stringify(payload),
+    });
+    await expectOk(response);
+    status.textContent = "Saved";
+    await loadAll();
+  } catch (error) {
+    status.textContent = error.status === 409 ? "Notes changed elsewhere. Reload the page before editing again." : error.message;
+    status.classList.add("bad");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function completeEar(button) {
+  const earId = button.dataset.ear;
+  button.disabled = true;
+  try {
+    await expectOk(await apiFetch(`/annotation/ears/${encodeURIComponent(earId)}/complete`, { method: "PUT" }));
+    await loadAll();
+  } catch (error) {
+    showError(error.message);
+    button.disabled = false;
   }
 }
 
@@ -645,6 +904,8 @@ async function loadAnnotatorView(view) {
 
     if (requestId !== annotatorState.requestId) return;
     annotatorState.image = image;
+    annotatorState.labelEtag = labelRes.headers.get("ETag") || earById(annotatorState.ear)?.labelEtags?.[view] || null;
+    annotatorReloadButton.classList.add("hidden");
     const parsed = parseYoloLabels(labelText);
     annotatorState.boxes = parsed.boxes;
     annotatorState.invalidLines = parsed.invalidLines;
@@ -798,22 +1059,27 @@ async function saveAnnotatorView() {
   const form = new FormData();
   form.append("label", new Blob([text], { type: "text/plain" }), `${annotatorState.ear}_v${annotatorState.view}.txt`);
   annotatorState.saving = true;
+  annotatorReloadButton.classList.add("hidden");
   annotatorSave.disabled = true;
   annotatorClose.disabled = true;
   renderAnnotatorViews();
   setAnnotatorNote("Saving annotation…");
   try {
-    const res = await fetch(`/dataset/ears/${encodeURIComponent(annotatorState.ear)}/labels/${annotatorState.view}`, {
+    const res = await apiFetch(`/dataset/ears/${encodeURIComponent(annotatorState.ear)}/labels/${annotatorState.view}`, {
       method: "PUT",
+      headers: { "If-Match": annotatorState.labelEtag || "" },
       body: form,
     });
     await expectOk(res);
+    annotatorState.labelEtag = res.headers.get("ETag") || annotatorState.labelEtag;
     annotatorState.dirty = false;
     annotatorState.invalidLines = [];
+    annotatorReloadButton.classList.add("hidden");
     setAnnotatorNote("Saved. Continue with the next view when ready.");
     await loadAll();
   } catch (err) {
     setAnnotatorNote(err.message, true);
+    if (err.status === 409) annotatorReloadButton.classList.remove("hidden");
   } finally {
     annotatorState.saving = false;
     annotatorSave.disabled = false;
@@ -833,6 +1099,11 @@ annotatorFullscreen.addEventListener("click", toggleAnnotatorFullscreen);
 document.addEventListener("fullscreenchange", syncAnnotatorFullscreen);
 annotatorDelete.addEventListener("click", deleteSelectedAnnotation);
 annotatorSave.addEventListener("click", saveAnnotatorView);
+annotatorReloadButton.addEventListener("click", async () => {
+  if (annotatorState.dirty && !window.confirm("Reloading replaces your unsaved drawings with the latest saved view. Continue?")) return;
+  annotatorReloadButton.classList.add("hidden");
+  await loadAnnotatorView(annotatorState.view);
+});
 annotatorClose.addEventListener("click", () => {
   if (annotatorState.saving) return;
   if (!annotatorState.dirty || window.confirm("Discard unsaved boxes for this view?")) annotatorModal.close();
@@ -1103,7 +1374,7 @@ async function saveGroundTruthRow(btn) {
   };
   btn.disabled = true;
   try {
-    const res = await fetch("/dataset/ground-truth", {
+    const res = await apiFetch("/dataset/ground-truth", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -1113,7 +1384,7 @@ async function saveGroundTruthRow(btn) {
     gradeEl.textContent = data.row.grade;
     gradeEl.className = `grade-chip gt-grade ${gradeClass(data.row.grade)}`;
     clearError();
-    loadAll();
+    await loadAll();
   } catch (err) {
     showError(err.message);
   } finally {
@@ -1190,7 +1461,7 @@ bulkForm.addEventListener("submit", async (event) => {
   bulkImportBtn.disabled = true;
   bulkStatus.textContent = "Importing ears…";
   try {
-    const res = await fetch("/dataset/bulk-ears", { method: "POST", body: form });
+    const res = await apiFetch("/dataset/bulk-ears", { method: "POST", body: form });
     const data = await expectOk(res);
     bulkStatus.textContent = `Imported ${data.ears_imported} ears · ${data.views_imported} view(s).`;
     bulkForm.reset();
@@ -1245,7 +1516,7 @@ earForm.addEventListener("submit", async (e) => {
   importBtn.disabled = true;
   importStatus.textContent = "Importing…";
   try {
-    const res = await fetch("/dataset/ears", { method: "POST", body: form });
+    const res = await apiFetch("/dataset/ears", { method: "POST", body: form });
     const data = await expectOk(res);
     importStatus.textContent = `Imported ${data.ear_id} · ${data.views_added} view(s), ${data.labels_added} label(s).`;
     earForm.reset();
@@ -1262,7 +1533,7 @@ earForm.addEventListener("submit", async (e) => {
 validateBtn.addEventListener("click", async () => {
   validateBtn.disabled = true;
   try {
-    const res = await fetch("/dataset/validate");
+    const res = await apiFetch("/dataset/validate");
     const data = await expectOk(res);
     if (data.ok) {
       problemsTitle.textContent = "Dataset looks good";
@@ -1299,6 +1570,42 @@ exportGtBtn.addEventListener("click", () => {
   a.download = "ground_truth.csv";
   a.click();
   URL.revokeObjectURL(url);
+});
+
+annotationExportButton.addEventListener("click", async () => {
+  annotationExportButton.disabled = true;
+  try {
+    const response = await apiFetch("/annotation/export");
+    if (!response.ok) await expectOk(response);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "maisagip-annotations.zip";
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    annotationExportButton.disabled = false;
+  }
+});
+
+statusFilter.addEventListener("change", () => renderEars(earsData, gtRowsData));
+
+logoutButton.addEventListener("click", async () => {
+  logoutButton.disabled = true;
+  try {
+    const response = await apiFetch("/auth/logout", { method: "POST" });
+    if (!response.ok) {
+      const { data, text } = await readBody(response);
+      const detail = data?.detail;
+      throw new Error(typeof detail === "string" ? detail : detail?.message || text || `HTTP ${response.status}`);
+    }
+    window.location.replace("/login");
+  } catch (error) {
+    showError(`Sign out failed: ${error.message}`);
+    logoutButton.disabled = false;
+  }
 });
 
 loadAll().catch((err) => showError(err.message));
