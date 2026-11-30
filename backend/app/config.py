@@ -1,7 +1,12 @@
 from pathlib import Path
+import os
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
+ANNOTATION_DB_PATH = Path(os.environ.get("MAISAGIP_ANNOTATION_DB", DATA_DIR / "annotation.sqlite3"))
+ANNOTATION_SECRET_FILE = Path(
+    os.environ.get("MAISAGIP_ANNOTATION_SECRET_FILE", Path.home() / ".config" / "maisagip" / "session.key")
+)
 ORIGINALS_DIR = DATA_DIR / "raw" / "originals"
 WEIGHTS_DIR = DATA_DIR / "weights"
 REPORTS_DIR = DATA_DIR / "reports"

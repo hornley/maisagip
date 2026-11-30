@@ -1,0 +1,20 @@
+[Unit]
+Description=Maisagip group annotation workspace
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/harley/Documents/maisagip
+EnvironmentFile=/home/harley/.config/maisagip/annotation.env
+ExecStart=/home/harley/.venvs/maisagip/bin/uvicorn backend.app.annotation_server:app --host 127.0.0.1 --port 18080
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/harley/Documents/maisagip/data
+
+[Install]
+WantedBy=default.target

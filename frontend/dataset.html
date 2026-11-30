@@ -12,23 +12,48 @@
       <span class="brand-mark">🌽</span>
       <span class="brand-name">Maisagip</span>
     </div>
-    <span class="tagline">Dataset builder</span>
+    <span class="tagline" id="workspace-tagline">Dataset builder</span>
     <nav class="topnav">
-      <a href="index.html" class="nav-link">Inspect</a>
+      <a href="index.html" class="nav-link inspect-link">Inspect</a>
       <a href="dataset.html" class="nav-link active">Dataset</a>
     </nav>
+    <div class="session-controls hidden" id="session-controls">
+      <span class="session-identity" id="session-identity"></span>
+      <button type="button" class="nav-link logout-button" id="logout-button">Sign out</button>
+    </div>
   </header>
 
   <main class="wrap wide">
     <header class="page-head">
       <div>
         <h1 class="page-title">Dataset</h1>
-        <p class="page-sub">Import ears, track roll-view coverage, and record the ground truth used to grade them.</p>
+        <p class="page-sub" id="page-subtitle">Import ears, track roll-view coverage, and record the ground truth used to grade them.</p>
       </div>
-      <button type="button" id="validate-btn" class="ghost">Run validation</button>
+      <div class="page-actions">
+        <button type="button" id="annotation-export" class="ghost hidden" data-owner-only>Download annotations</button>
+        <button type="button" id="validate-btn" class="ghost hidden" data-owner-only>Run validation</button>
+      </div>
     </header>
 
-    <section class="panel import">
+    <section class="panel workspace-filters hidden" id="workspace-filters">
+      <div class="workspace-filter-copy">
+        <span class="field-note">FIELD DESK</span>
+        <h2 class="section-title">Assigned ears</h2>
+        <p id="workspace-hint" class="panel-hint" aria-live="polite">Your work is grouped by ear. All views stay together.</p>
+      </div>
+      <label class="field filter-field" for="status-filter">
+        <span>Show status</span>
+        <select id="status-filter" aria-label="Filter ears by annotation status">
+          <option value="all">All statuses</option>
+          <option value="unassigned">Unassigned</option>
+          <option value="assigned">Assigned</option>
+          <option value="in_progress">In progress</option>
+          <option value="complete">Complete</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="panel import hidden" data-owner-only>
       <div class="panel-head">
         <h2 class="section-title">Import a new ear</h2>
         <span class="panel-hint">Files land in the classifier and detector folders · HEIC/HEIF normalized to RGB JPEG for processing and training</span>
@@ -134,7 +159,7 @@
       </form>
     </section>
 
-    <section class="panel import bulk-import">
+    <section class="panel import bulk-import hidden" data-owner-only>
       <div class="panel-head">
         <h2 class="section-title">Bulk import ears</h2>
         <span class="panel-hint">Select all four views for multiple ears · source names are grouping keys only</span>
@@ -167,7 +192,7 @@
 
     <section id="error" class="alert error hidden"></section>
 
-    <section class="panel">
+    <section class="panel" id="overview-panel">
       <div class="panel-head">
         <h2 class="section-title">Overview</h2>
       </div>
@@ -181,7 +206,7 @@
       </div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="ears-panel">
       <div class="panel-head">
         <h2 class="section-title">Ears <span class="count-pill" id="ears-count"></span></h2>
       </div>
@@ -193,8 +218,10 @@
               <th>Variety</th>
               <th>Views</th>
               <th>Labels</th>
-              <th>Ground truth</th>
-              <th class="col-action" aria-label="Add annotations"></th>
+              <th class="collaboration-column hidden">Status</th>
+              <th class="assignment-column hidden">Assigned to</th>
+              <th class="ground-truth-column hidden" data-owner-only>Ground truth</th>
+              <th class="col-action" aria-label="Annotation actions"></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -202,7 +229,7 @@
       </div>
     </section>
 
-    <section class="panel">
+    <section class="panel hidden" id="ground-truth-panel" data-owner-only>
       <div class="panel-head">
         <h2 class="section-title">Ground truth</h2>
         <div class="panel-actions">
@@ -285,6 +312,7 @@
           </div>
           <div class="annotator-foot">
             <span id="annotator-note" class="status">Choose a view to begin.</span>
+            <button type="button" id="annotator-reload" class="ghost small hidden">Reload latest view</button>
             <button type="button" id="annotator-save" class="primary" disabled>Save view</button>
           </div>
         </section>
@@ -306,6 +334,6 @@
     </div>
   </dialog>
 
-  <script src="dataset.js?v=annotation-preview-6"></script>
+  <script src="dataset.js?v=annotation-workspace-1"></script>
 </body>
 </html>
