@@ -1,14 +1,23 @@
+import base64
+import csv
 import hashlib
+import hmac
+import io
+import json
+import os
 import re
 import shutil
+import stat
+import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
-from . import config
+from . import collaboration_db as collab_db, config
 from . import image_io
 from training.validate_dataset import check_label_lines
 from training.validate_dataset import ear_id as parse_ear_id
@@ -24,6 +33,108 @@ GRADE_I = "Class I"
 GRADE_II = "Class II"
 GRADE_REJECT = "Reject"
 BULK_IMAGE_RE = re.compile(r"^(ear\d{3})_v([1-4])\.(heic|heif|jpg|jpeg|png)$", re.IGNORECASE)
+
+
+def _request_actor(request: Request):
+    return getattr(request.state, "actor", None)
+
+
+def _require_owner_if_authenticated(request: Request):
+    actor = _request_actor(request)
+    if actor is not None and actor["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Owner access required.")
+    return actor
+
+
+def _reject_collaborative_batch_label_write(request: Request):
+    if _request_actor(request) is not None:
+        raise HTTPException(
+            status_code=405,
+            detail="Use the per-view label endpoint with If-Match for annotation-mode edits.",
+        )
+
+
+def _assert_ear_access(conn, actor, ear_id: str):
+    if actor is None or actor["role"] == "owner":
+        return
+    row = conn.execute(
+        "SELECT 1 FROM ear_assignments WHERE ear_id=? AND user_id=? AND status!='unassigned'",
+        (ear_id, actor["id"]),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Ear not found.")
+
+
+def _require_ear_access(actor, ear_id: str):
+    if actor is None:
+        return
+    collab_db.init_db()
+    with collab_db.connect() as conn:
+        _assert_ear_access(conn, actor, ear_id)
+
+
+def _etag(revision: int, content: bytes) -> str:
+    return f'"r{revision}-{hashlib.sha256(content).hexdigest()}"'
+
+
+def _label_content(path: Path) -> bytes:
+    if path.is_symlink():
+        raise HTTPException(status_code=400, detail=f"Label path must not be a symlink: {path.name}.")
+    if not path.exists():
+        return b""
+    if not path.is_file():
+        raise HTTPException(status_code=400, detail=f"Label path must be a regular file: {path.name}.")
+    return path.read_bytes()
+
+
+def _label_revision(conn, ear_id: str, view: int) -> int:
+    row = conn.execute(
+        "SELECT revision FROM label_revisions WHERE ear_id=? AND view=?", (ear_id, view)
+    ).fetchone()
+    return int(row["revision"]) if row else 0
+
+
+def _write_label_for_actor(request: Request, actor, ear_id: str, view: int, content: bytes):
+    target = _detector_labels() / f"{ear_id}_v{view}.txt"
+    collab_db.init_db()
+    with collab_db.transaction() as conn:
+        _assert_ear_access(conn, actor, ear_id)
+        current_content = _label_content(target)
+        current_revision = _label_revision(conn, ear_id, view)
+        current_etag = _etag(current_revision, current_content)
+        supplied = request.headers.get("if-match")
+        if supplied is None:
+            raise HTTPException(status_code=428, detail="If-Match is required.")
+        if not hmac.compare_digest(supplied, current_etag):
+            raise HTTPException(status_code=409, detail="Annotation changed since it was loaded. Reload before saving.")
+
+        temporary = target.with_name(f".{target.name}.tmp-{uuid.uuid4().hex}")
+        try:
+            temporary.write_bytes(content)
+            with temporary.open("rb") as handle:
+                os.fsync(handle.fileno())
+            temporary.replace(target)
+            next_revision = current_revision + 1
+            now = time.time()
+            conn.execute(
+                "INSERT INTO label_revisions(ear_id,view,revision,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(ear_id,view) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at",
+                (ear_id, view, next_revision, now),
+            )
+            assignment = conn.execute(
+                "SELECT user_id,status FROM ear_assignments WHERE ear_id=?", (ear_id,)
+            ).fetchone()
+            user_id = assignment["user_id"] if assignment else (actor["id"] if actor["role"] == "annotator" else None)
+            conn.execute(
+                "INSERT INTO ear_assignments(ear_id,user_id,status,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(ear_id) DO UPDATE SET status='in_progress',updated_at=excluded.updated_at",
+                (ear_id, user_id, "in_progress", now),
+            )
+        except Exception:
+            if _is_regular_file(temporary):
+                temporary.unlink()
+            raise
+    return _etag(next_revision, content)
 
 
 def _raw_dir() -> Path:
@@ -572,16 +683,222 @@ def _write_ground_truth(rows):
     csv_path.write_text(header + body, encoding="utf-8")
 
 
+_ANNOTATION_CSV_JOURNAL = ".maisagip-annotation-csv-transaction.json"
+_ANNOTATION_CSV_NAMES = {"appearance_state.csv", "grading_class.csv"}
+
+
+def _metadata_journal_path():
+    raw = _raw_dir()
+    _validate_real_dir(raw)
+    return raw / _ANNOTATION_CSV_JOURNAL
+
+
+def _atomic_write_bytes(path: Path, content: bytes):
+    _validate_real_dir(path.parent)
+    if path.is_symlink():
+        raise HTTPException(status_code=400, detail=f"Annotation file must not be a symlink: {path.name}.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        os.fchmod(fd, existing_mode)
+        with os.fdopen(fd, "wb") as target:
+            target.write(content)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def _write_metadata_journal(journal_path: Path, entry: dict):
+    payload = json.dumps(entry, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    _atomic_write_bytes(journal_path, payload)
+
+
+def _read_metadata_journal(journal_path: Path):
+    return json.loads(journal_path.read_text(encoding="utf-8"))
+
+
+def _recover_annotation_csv_transaction(conn):
+    journal_path = _metadata_journal_path()
+    if journal_path.is_symlink():
+        raise HTTPException(status_code=400, detail="Annotation recovery journal must not be a symlink.")
+    if not journal_path.exists():
+        return None
+    if not journal_path.is_file():
+        raise HTTPException(status_code=400, detail="Annotation recovery journal must be a regular file.")
+    try:
+        entry = _read_metadata_journal(journal_path)
+        transaction_id = entry["transaction_id"]
+        ear_id_value = entry["ear_id"]
+        old_revision = int(entry["old_revision"])
+        files = entry["files"]
+        if not isinstance(files, dict) or not files or set(files) - _ANNOTATION_CSV_NAMES:
+            raise ValueError("invalid file list")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Annotation CSV recovery journal is invalid.") from exc
+
+    row = conn.execute(
+        "SELECT revision FROM label_revisions WHERE ear_id=? AND view=0", (ear_id_value,)
+    ).fetchone()
+    current_revision = int(row["revision"]) if row else 0
+    use_new = current_revision >= old_revision + 1
+    for filename, versions in files.items():
+        if not isinstance(versions, dict):
+            raise HTTPException(status_code=500, detail="Annotation CSV recovery journal is invalid.")
+        version = versions.get("new" if use_new else "old")
+        if not isinstance(version, dict) or not isinstance(version.get("exists"), bool):
+            raise HTTPException(status_code=500, detail="Annotation CSV recovery journal is invalid.")
+        path = _raw_dir() / filename
+        if version["exists"]:
+            try:
+                content = base64.b64decode(version["content"], validate=True)
+            except (KeyError, ValueError, TypeError) as exc:
+                raise HTTPException(status_code=500, detail="Annotation CSV recovery journal is invalid.") from exc
+            _atomic_write_bytes(path, content)
+        elif path.exists():
+            if path.is_symlink() or not path.is_file():
+                raise HTTPException(status_code=400, detail=f"Annotation path must be a regular file: {path.name}.")
+            path.unlink()
+    journal_path.unlink()
+    return transaction_id
+
+
+def _write_annotation_csv_files(conn, ear_id_value: str, files: dict[Path, bytes]):
+    if not files:
+        return None
+    journal_path = _metadata_journal_path()
+    if journal_path.exists():
+        _recover_annotation_csv_transaction(conn)
+    row = conn.execute(
+        "SELECT revision FROM label_revisions WHERE ear_id=? AND view=0", (ear_id_value,)
+    ).fetchone()
+    old_revision = int(row["revision"]) if row else 0
+    entries = {}
+    for path, new_content in files.items():
+        if path.name not in _ANNOTATION_CSV_NAMES or path.parent != _raw_dir():
+            raise ValueError("Only the per-ear annotation CSV files can use this transaction.")
+        if path.is_symlink():
+            raise HTTPException(status_code=400, detail=f"Annotation file must not be a symlink: {path.name}.")
+        old_exists = path.exists()
+        if old_exists and not path.is_file():
+            raise HTTPException(status_code=400, detail=f"Annotation path must be a regular file: {path.name}.")
+        old_content = path.read_bytes() if old_exists else b""
+        entries[path.name] = {
+            "old": {"exists": old_exists, "content": base64.b64encode(old_content).decode("ascii")},
+            "new": {"exists": True, "content": base64.b64encode(new_content).decode("ascii")},
+        }
+    entry = {
+        "transaction_id": uuid.uuid4().hex,
+        "ear_id": ear_id_value,
+        "old_revision": old_revision,
+        "files": entries,
+    }
+    _write_metadata_journal(journal_path, entry)
+    try:
+        for path, content in files.items():
+            _atomic_write_bytes(path, content)
+    except Exception:
+        _recover_annotation_csv_transaction(conn)
+        raise
+    return entry["transaction_id"]
+
+
+def _finalize_annotation_csv_transaction(
+    transaction_id: str | None,
+    tombstone: tuple[str, int] | None = None,
+):
+    if not transaction_id:
+        return
+    collab_db.init_db()
+    with collab_db.transaction() as conn:
+        journal_path = _metadata_journal_path()
+        if journal_path.is_symlink() or not journal_path.exists() or not journal_path.is_file():
+            return
+        try:
+            current = _read_metadata_journal(journal_path)
+        except (OSError, json.JSONDecodeError):
+            return
+        if current.get("transaction_id") != transaction_id:
+            return
+        journal_path.unlink()
+        if tombstone is not None:
+            ear_id_value, expected_revision = tombstone
+            conn.execute(
+                "DELETE FROM label_revisions WHERE ear_id=? AND view=0 AND revision=?",
+                (ear_id_value, expected_revision),
+            )
+
+
+def _remove_ear_csv_row(path: Path, ear_id_value: str):
+    if path.is_symlink():
+        raise HTTPException(status_code=400, detail=f"Annotation file must not be a symlink: {path.name}.")
+    if not path.exists():
+        return
+    if not path.is_file():
+        raise HTTPException(status_code=400, detail=f"Annotation path must be a regular file: {path.name}.")
+    with path.open("r", encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        columns = reader.fieldnames
+        if not columns or "ear_id" not in columns:
+            raise HTTPException(status_code=400, detail=f"Invalid annotation CSV header: {path.name}.")
+        rows = [row for row in reader if row.get("ear_id") != ear_id_value]
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=columns, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as target:
+            target.write(buffer.getvalue())
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 @router.get("/stats")
-def dataset_stats():
+def dataset_stats(request: Request):
     _ensure_dirs()
+    actor = _request_actor(request)
+    assigned_ids = None
+    if actor and actor["role"] != "owner":
+        collab_db.init_db()
+        with collab_db.connect() as conn:
+            assigned_ids = {
+                row["ear_id"] for row in conn.execute(
+                    "SELECT ear_id FROM ear_assignments WHERE user_id=? AND status!='unassigned'", (actor["id"],)
+                )
+            }
     classifier = {}
     total_images = 0
     ears = {}
 
     for variety in config.VARIETY_CLASSES:
         vdir = _classifier_raw() / variety
-        images = list(_iter_regular_files(vdir, IMAGE_EXTS))
+        images = [
+            path for path in _iter_regular_files(vdir, IMAGE_EXTS)
+            if assigned_ids is None or parse_ear_id(path) in assigned_ids
+        ]
         classifier[variety] = len(images)
         total_images += len(images)
         for p in images:
@@ -590,7 +907,8 @@ def dataset_stats():
             entry["views"].add(parse_view_number(p))
 
     detector_images = sorted(
-        _iter_regular_files(_detector_images(), IMAGE_EXTS)
+        path for path in _iter_regular_files(_detector_images(), IMAGE_EXTS)
+        if assigned_ids is None or parse_ear_id(path) in assigned_ids
     )
     boxes_per_class = [0] * len(config.DEFECT_CLASSES)
     missing_labels = []
@@ -633,13 +951,29 @@ def dataset_stats():
 
 
 @router.get("/ears")
-def list_ears():
+def list_ears(request: Request):
     _ensure_dirs()
+    actor = _request_actor(request)
+    assigned_ids = None
+    assignments = {}
+    if actor and actor["role"] != "owner":
+        collab_db.init_db()
+        with collab_db.connect() as conn:
+            assignments = {
+                row["ear_id"]: row["status"]
+                for row in conn.execute(
+                    "SELECT ear_id,status FROM ear_assignments WHERE user_id=? AND status!='unassigned'",
+                    (actor["id"],),
+                )
+            }
+        assigned_ids = set(assignments)
     rows = []
     for variety in config.VARIETY_CLASSES:
         vdir = _classifier_raw() / variety
         for p in _iter_regular_files(vdir, IMAGE_EXTS):
             key = parse_ear_id(p)
+            if assigned_ids is not None and key not in assigned_ids:
+                continue
             view = parse_view_number(p)
             existing = next((r for r in rows if r["ear_id"] == key), None)
             if existing is None:
@@ -655,11 +989,17 @@ def list_ears():
             if _is_regular_file(_detector_labels() / f"{key}_v{view}.txt"):
                 existing["labels"].append(view)
     known = {r["ear_id"] for r in rows}
-    known.update(_read_ground_truth_ear_ids())
+    if actor is None or actor["role"] == "owner":
+        known.update(_read_ground_truth_ear_ids())
     for row in rows:
         row["views"].sort()
         row["labels"].sort()
-        row["has_ground_truth"] = row["ear_id"] in known
+        if actor is None or actor["role"] == "owner":
+            row["has_ground_truth"] = row["ear_id"] in known
+        else:
+            row["has_ground_truth"] = False
+        if row["ear_id"] in assignments:
+            row["status"] = assignments[row["ear_id"]]
     return sorted(rows, key=lambda r: r["ear_id"])
 
 
@@ -668,7 +1008,8 @@ def _read_ground_truth_ear_ids():
 
 
 @router.get("/validate")
-def validate_dataset():
+def validate_dataset(request: Request):
+    _require_owner_if_authenticated(request)
     _ensure_dirs()
     problems = []
     from training.validate_dataset import validate_classifier, validate_detector
@@ -680,11 +1021,13 @@ def validate_dataset():
 
 @router.post("/ears")
 async def upload_ear(
+    request: Request,
     ear_id: str = Form(...),
     variety: str = Form(...),
     images: List[UploadFile] = File(...),
     labels: List[UploadFile] = File(default=[]),
 ):
+    _require_owner_if_authenticated(request)
     _validate_dirs()
     if variety not in config.VARIETY_CLASSES:
         raise HTTPException(status_code=400, detail=f"Unknown variety '{variety}'.")
@@ -760,10 +1103,12 @@ async def upload_ear(
 
 @router.post("/bulk-ears")
 async def upload_bulk_ears(
+    request: Request,
     variety: str = Form(...),
     images: List[UploadFile] = File(...),
 ):
     """Import filename-grouped four-view ears as one atomic batch."""
+    _require_owner_if_authenticated(request)
     _validate_dirs()
     if variety not in config.VARIETY_CLASSES:
         raise HTTPException(status_code=400, detail=f"Unknown variety '{variety}'.")
@@ -853,7 +1198,9 @@ async def upload_bulk_ears(
 
 
 @router.post("/ears/{ear_id}/labels")
-async def attach_ear_label(ear_id: str, view: int = Form(...), label: UploadFile = File(...)):
+async def attach_ear_label(ear_id: str, request: Request, view: int = Form(...), label: UploadFile = File(...)):
+    _require_owner_if_authenticated(request)
+    _reject_collaborative_batch_label_write(request)
     _ensure_dirs()
     ear_id_value = _normalize_ear_id(ear_id)
     if not 1 <= view <= config.VIEWS_PER_EAR:
@@ -884,9 +1231,11 @@ async def replace_ear_labels_bulk(ear_id: str, request: Request):
 
 
 @router.put("/ears/{ear_id}/labels/{view}")
-async def replace_ear_label(ear_id: str, view: int, label: UploadFile = File(...)):
-    _ensure_dirs()
+async def replace_ear_label(ear_id: str, view: int, request: Request, response: Response, label: UploadFile = File(...)):
     ear_id_value = _normalize_ear_id(ear_id)
+    actor = _request_actor(request)
+    _require_ear_access(actor, ear_id_value)
+    _ensure_dirs()
     if not 1 <= view <= config.VIEWS_PER_EAR:
         raise HTTPException(status_code=400, detail=f"View must be between 1 and {config.VIEWS_PER_EAR}.")
     _view_image_path(ear_id_value, view)
@@ -906,21 +1255,26 @@ async def replace_ear_label(ear_id: str, view: int, label: UploadFile = File(...
     if problems:
         raise HTTPException(status_code=400, detail="; ".join(problems))
 
-    temporary = target.with_name(f".{target.name}.tmp-{uuid.uuid4().hex}")
-    try:
-        temporary.write_bytes(content)
-        temporary.replace(target)
-    except Exception:
-        if _is_regular_file(temporary):
-            try:
-                temporary.unlink()
-            except OSError:
-                pass
-        raise
+    if actor is None:
+        temporary = target.with_name(f".{target.name}.tmp-{uuid.uuid4().hex}")
+        try:
+            temporary.write_bytes(content)
+            temporary.replace(target)
+        except Exception:
+            if _is_regular_file(temporary):
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+            raise
+    else:
+        response.headers["ETag"] = _write_label_for_actor(request, actor, ear_id_value, view, content)
     return {"ear_id": ear_id_value, "view": view, "written": target.name}
 
 
 async def _handle_bulk_labels(ear_id: str, request: Request, overwrite: bool):
+    _require_owner_if_authenticated(request)
+    _reject_collaborative_batch_label_write(request)
     _ensure_dirs()
     ear_id_value = _normalize_ear_id(ear_id)
     form = await request.form()
@@ -1008,28 +1362,93 @@ def _media_type(path: Path) -> str:
 
 
 @router.get("/ears/{ear_id}/views/{view}/image")
-def get_view_image(ear_id: str, view: int):
+def get_view_image(ear_id: str, view: int, request: Request):
+    ear_id_value = _normalize_ear_id(ear_id)
+    _require_ear_access(_request_actor(request), ear_id_value)
     if not 1 <= view <= config.VIEWS_PER_EAR:
         raise HTTPException(status_code=400, detail=f"View must be between 1 and {config.VIEWS_PER_EAR}.")
-    path = _view_image_path(_normalize_ear_id(ear_id), view)
+    path = _view_image_path(ear_id_value, view)
     return FileResponse(str(path), media_type=_media_type(path))
 
 
 @router.get("/ears/{ear_id}/views/{view}/label")
-def get_view_label(ear_id: str, view: int):
+def get_view_label(ear_id: str, view: int, request: Request, response: Response):
+    ear_id_value = _normalize_ear_id(ear_id)
+    actor = _request_actor(request)
+    _require_ear_access(actor, ear_id_value)
     if not 1 <= view <= config.VIEWS_PER_EAR:
         raise HTTPException(status_code=400, detail=f"View must be between 1 and {config.VIEWS_PER_EAR}.")
     _validate_real_dir(_detector_labels())
-    target = _detector_labels() / f"{_normalize_ear_id(ear_id)}_v{view}.txt"
+    target = _detector_labels() / f"{ear_id_value}_v{view}.txt"
     if not _is_regular_file(target):
-        raise HTTPException(status_code=404, detail=f"No annotation for {_normalize_ear_id(ear_id)} view {view}.")
-    return FileResponse(str(target), media_type="text/plain")
+        raise HTTPException(status_code=404, detail=f"No annotation for {ear_id_value} view {view}.")
+    content = _label_content(target)
+    if actor:
+        collab_db.init_db()
+        with collab_db.connect() as conn:
+            response.headers["ETag"] = _etag(_label_revision(conn, ear_id_value, view), content)
+    return Response(content, media_type="text/plain", headers={"ETag": response.headers["ETag"]} if "ETag" in response.headers else None)
 
 
 @router.delete("/ears/{ear_id}")
-def delete_ear(ear_id: str):
-    _ensure_dirs()
+def delete_ear(ear_id: str, request: Request):
+    _require_owner_if_authenticated(request)
     ear_id_value = _normalize_ear_id(ear_id)
+    actor = _request_actor(request)
+    if actor is None:
+        return _delete_ear_data(ear_id_value)
+    collab_db.init_db()
+    from . import annotation_api
+
+    journal_id = None
+    revision_tombstone = None
+    try:
+        with collab_db.transaction() as conn:
+            _recover_annotation_csv_transaction(conn)
+            result = _delete_ear_data(ear_id_value, remove_metadata=False)
+            appearance_path, grading_path = annotation_api._metadata_paths()
+            appearance_rows, appearance_bytes = annotation_api._csv_rows(
+                appearance_path, ["ear_id", "appearance_state", "kernel_uniformity"]
+            )
+            grading_rows, grading_bytes = annotation_api._csv_rows(
+                grading_path, ["ear_id", "grading_class"]
+            )
+            next_appearance = [row for row in appearance_rows if row["ear_id"] != ear_id_value]
+            next_grading = [row for row in grading_rows if row["ear_id"] != ear_id_value]
+            files = {}
+            if len(next_appearance) != len(appearance_rows):
+                files[appearance_path] = annotation_api._encode_csv(
+                    next_appearance, ["ear_id", "appearance_state", "kernel_uniformity"]
+                )
+            if len(next_grading) != len(grading_rows):
+                files[grading_path] = annotation_api._encode_csv(next_grading, ["ear_id", "grading_class"])
+            journal_id = _write_annotation_csv_files(conn, ear_id_value, files)
+            if journal_id:
+                row = conn.execute(
+                    "SELECT revision FROM label_revisions WHERE ear_id=? AND view=0", (ear_id_value,)
+                ).fetchone()
+                revision = (int(row["revision"]) if row else 0) + 1
+                revision_tombstone = (ear_id_value, revision)
+                conn.execute(
+                    "INSERT INTO label_revisions(ear_id,view,revision,updated_at) VALUES(?,0,?,?) "
+                    "ON CONFLICT(ear_id,view) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at",
+                    (ear_id_value, revision, time.time()),
+                )
+            conn.execute("DELETE FROM ear_assignments WHERE ear_id=?", (ear_id_value,))
+            conn.execute("DELETE FROM label_revisions WHERE ear_id=? AND view!=0", (ear_id_value,))
+            if not journal_id:
+                conn.execute("DELETE FROM label_revisions WHERE ear_id=?", (ear_id_value,))
+    except Exception:
+        if journal_id:
+            with collab_db.transaction() as recovery_conn:
+                _recover_annotation_csv_transaction(recovery_conn)
+        raise
+    _finalize_annotation_csv_transaction(journal_id, revision_tombstone)
+    return result
+
+
+def _delete_ear_data(ear_id_value, *, remove_metadata=True):
+    _ensure_dirs()
     archive_dir = _archive_dir(ear_id_value, create=False)
 
     label_targets = []
@@ -1066,6 +1485,9 @@ def delete_ear(ear_id: str):
     rows = [r for r in _read_ground_truth() if r["ear_id"] != ear_id_value]
     removed_gt = len(_read_ground_truth()) - len(rows)
     _write_ground_truth(rows)
+    if remove_metadata:
+        _remove_ear_csv_row(_raw_dir() / "appearance_state.csv", ear_id_value)
+        _remove_ear_csv_row(_raw_dir() / "grading_class.csv", ear_id_value)
 
     return {
         "ear_id": ear_id_value,
@@ -1077,12 +1499,14 @@ def delete_ear(ear_id: str):
 
 
 @router.get("/ground-truth")
-def get_ground_truth():
+def get_ground_truth(request: Request):
+    _require_owner_if_authenticated(request)
     return {"rows": _read_ground_truth()}
 
 
 @router.put("/ground-truth")
-def upsert_ground_truth(payload: dict):
+def upsert_ground_truth(payload: dict, request: Request):
+    _require_owner_if_authenticated(request)
     _ensure_dirs()
     ear_id_value = _normalize_ear_id(payload.get("ear_id", ""))
     variety = payload.get("variety")
@@ -1122,7 +1546,9 @@ def upsert_ground_truth(payload: dict):
 
 
 @router.post("/split")
-def make_split(confirm: bool = False):
+def make_split(confirm: bool = False, request: Request = None):
+    if request is not None:
+        _require_owner_if_authenticated(request)
     if not confirm:
         _ensure_dirs()
         raise HTTPException(
