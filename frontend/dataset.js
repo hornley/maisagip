@@ -13,7 +13,6 @@ const problemsIcon = document.getElementById("problems-icon");
 const problemList = document.getElementById("problem-list");
 const validateBtn = document.getElementById("validate-btn");
 const earsBody = document.querySelector("#ears-table tbody");
-const gtBody = document.querySelector("#gt-table tbody");
 const earsCountEl = document.getElementById("ears-count");
 const workspaceFilters = document.getElementById("workspace-filters");
 const statusFilter = document.getElementById("status-filter");
@@ -96,7 +95,6 @@ const annotatorState = {
 };
 
 let earsData = [];
-let gtRowsData = [];
 let workspaceByEar = new Map();
 let activeAnnotators = [];
 let sessionActor = null;
@@ -198,11 +196,10 @@ async function loadAll() {
     apiFetch("/dataset/stats").then(expectOk),
     apiFetch("/dataset/ears").then(expectOk),
     isCollaborative() ? apiFetch("/annotation/workspace").then(expectOk) : Promise.resolve({ ears: [] }),
-    owner ? apiFetch("/dataset/ground-truth").then(expectOk) : Promise.resolve({ rows: [] }),
     owner && isCollaborative() ? apiFetch("/annotation/assignments").then(expectOk) : Promise.resolve([]),
     owner && isCollaborative() ? apiFetch("/auth/annotators").then(expectOk) : Promise.resolve([]),
   ];
-  const [stats, datasetEars, workspace, gt, assignments, annotators] = await Promise.all(requests);
+  const [stats, datasetEars, workspace, assignments, annotators] = await Promise.all(requests);
   const byEar = new Map((workspace.ears || []).map((ear) => [ear.ear_id, ear]));
   workspaceByEar = byEar;
   activeAnnotators = annotators.filter((annotator) => !annotator.disabled);
@@ -228,9 +225,8 @@ async function loadAll() {
   }
   earsData = [...merged.values()].sort((a, b) => a.ear_id.localeCompare(b.ear_id));
   renderStats(stats);
-  renderEars(earsData, gt.rows);
+  renderEars(earsData);
   if (owner) {
-    renderGroundTruth(gt.rows, earsData);
     populateEarOptions(earsData);
   }
 }
@@ -240,7 +236,6 @@ function configureWorkspace() {
   document.body.classList.toggle("annotation-mode", isCollaborative());
   document.querySelectorAll("[data-owner-only]").forEach((element) => element.classList.toggle("hidden", !owner));
   annotationExportButton.classList.toggle("hidden", !isCollaborative() || !owner);
-  document.querySelectorAll(".ground-truth-column").forEach((element) => element.classList.toggle("hidden", !owner));
   document.querySelectorAll(".inspect-link").forEach((element) => element.classList.toggle("hidden", isCollaborative()));
   document.querySelectorAll(".demo-only").forEach((element) => element.classList.toggle("hidden", isCollaborative()));
   workspaceFilters.classList.toggle("hidden", !isCollaborative());
@@ -252,13 +247,11 @@ function configureWorkspace() {
       ? "Assign complete ears, review progress, and keep every view in one shared field record."
       : "Work through your assigned ears. Every view stays with the same ear and saves as you go.";
     document.getElementById("overview-panel").classList.toggle("owner-overview", owner);
-    document.getElementById("ground-truth-panel").classList.toggle("hidden", !owner);
     document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.remove("hidden"));
     workspaceHint.textContent = owner
       ? "Use whole-ear assignments to balance the queue; work stays together across all views."
       : "Your work is grouped by ear. All views stay together in one assignment.";
   } else {
-    document.getElementById("ground-truth-panel").classList.remove("hidden");
     document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.add("hidden"));
   }
 }
@@ -321,13 +314,12 @@ function renderStats(stats) {
   `;
 }
 
-function renderEars(ears, gtRows) {
-  const gtIds = new Set(gtRows.map((r) => r.ear_id));
+function renderEars(ears) {
   const collaborative = isCollaborative();
   const owner = isOwner();
   const status = statusFilter.value;
   const visibleEars = collaborative && status !== "all" ? ears.filter((ear) => (ear.status || "unassigned") === status) : ears;
-  const colspan = collaborative ? (owner ? 8 : 7) : 6;
+  const colspan = collaborative ? 5 : 3;
   earsCountEl.textContent = collaborative ? `${visibleEars.length} / ${ears.length}` : ears.length;
   if (!visibleEars.length) {
     const emptyText = collaborative
@@ -338,17 +330,6 @@ function renderEars(ears, gtRows) {
   }
   earsBody.innerHTML = visibleEars
     .map((e) => {
-      const dots = [1, 2, 3, 4]
-        .map((n) => `<span class="view-dot ${e.views.includes(n) ? "on" : ""}" title="view ${n}"></span>`)
-        .join("");
-      const validCount = e.labelValidity ? Object.values(e.labelValidity).filter(Boolean).length : e.labels.length;
-      const labelCount = e.labelValidity ? Object.keys(e.labelValidity).length : e.views.length;
-      const labels = labelCount && validCount === labelCount
-        ? `<span class="badge ok">${validCount}/${labelCount} ready</span>`
-        : validCount
-          ? `<span class="badge warn">${validCount}/${labelCount} valid</span>`
-          : '<span class="badge danger">no valid labels</span>';
-      const gt = gtIds.has(e.ear_id) ? '<span class="badge gt">recorded</span>' : '<span class="badge none">—</span>';
       const annotate = [1, 2, 3, 4]
         .map((n) => annotateCell(e, n))
         .join("");
@@ -376,11 +357,8 @@ function renderEars(ears, gtRows) {
         <tr>
           <td class="id-cell">${escapeHtml(e.ear_id)}</td>
           <td><span class="variety-tag">${escapeHtml(e.variety || "—").replace(/_/g, " ")}</span></td>
-          <td><span class="view-dots">${dots}</span></td>
-          <td>${labels}</td>
           <td class="collaboration-column ${collaborative ? "" : "hidden"}"><span class="status-pill status-${escapeHtml(earStatus)}">${escapeHtml(statusLabel)}</span></td>
           ${assignmentCell}
-          ${owner ? `<td class="ground-truth-column">${gt}</td>` : ""}
           <td class="col-action">
             <div class="row-actions">
               <button type="button" class="primary small canvas-open" data-ear="${escapeHtml(e.ear_id)}" data-view="${drawView}">Draw boxes</button>
@@ -474,7 +452,7 @@ function wireAnnotate() {
     btn.addEventListener("click", () => {
       const row = earsBody.querySelector(`tr.annotate-row[data-ear="${btn.dataset.ear}"]`);
       row.classList.toggle("hidden");
-      btn.textContent = row.classList.contains("hidden") ? "Annotate" : "Close";
+      btn.textContent = row.classList.contains("hidden") ? "Details" : "Close";
     });
   });
   earsBody.querySelectorAll(".annotate-file").forEach((input) => {
@@ -552,7 +530,7 @@ async function attachAllLabels(btn) {
 
 async function deleteEar(btn) {
   const earId = btn.dataset.ear;
-  if (!window.confirm(`Delete ${earId} with all its images, annotations, and ground truth? This cannot be undone.`)) return;
+  if (!window.confirm(`Delete ${earId} and all associated images, annotations, and saved records? This cannot be undone.`)) return;
   clearError();
   btn.disabled = true;
   try {
@@ -1289,109 +1267,6 @@ pvModal.addEventListener("click", (e) => {
   if (e.target === pvModal) pvModal.close();
 });
 
-function gradeClass(grade) {
-  if (grade === "Extra Class") return "grade-extra";
-  if (grade === "Class I") return "grade-i";
-  if (grade === "Class II") return "grade-ii";
-  if (grade) return "grade-reject";
-  return "grade-unset";
-}
-
-function renderGroundTruth(gtRows, ears) {
-  const rows = [...gtRows];
-  const known = new Set(gtRows.map((r) => r.ear_id));
-  ears.forEach((e) => {
-    if (!known.has(e.ear_id)) {
-      rows.push({
-        ear_id: e.ear_id,
-        variety: e.variety,
-        coverage: "0",
-        mold_count: "0",
-        insect_count: "0",
-        missing_count: "0",
-        other_count: "0",
-        grade: "",
-      });
-    }
-  });
-  rows.sort((a, b) => a.ear_id.localeCompare(b.ear_id));
-  gtRowsData = rows;
-  if (!rows.length) {
-    gtBody.innerHTML = `<tr><td colspan="9" class="empty-cell">Nothing to grade yet. Import an ear to enable ground-truth entry.</td></tr>`;
-    return;
-  }
-  gtBody.innerHTML = rows
-    .map(
-      (r) => `
-      <tr data-ear="${r.ear_id}">
-        <td class="id-cell">${r.ear_id}</td>
-        <td><span class="gt-variety">${r.variety}</span></td>
-        <td><input class="gt-input gt-coverage" type="number" min="0" max="1" step="0.01" value="${r.coverage}" title="Defect coverage (0–1)"></td>
-        <td><input class="gt-input gt-count" type="number" min="0" step="1" value="${r.mold_count}"></td>
-        <td><input class="gt-input gt-count" type="number" min="0" step="1" value="${r.insect_count}"></td>
-        <td><input class="gt-input gt-count" type="number" min="0" step="1" value="${r.missing_count}"></td>
-        <td><input class="gt-input gt-count" type="number" min="0" step="1" value="${r.other_count}"></td>
-        <td><span class="grade-chip gt-grade ${gradeClass(r.grade)}">${r.grade || "unset"}</span></td>
-        <td><button type="button" class="ghost gt-save">Save</button></td>
-      </tr>`
-    )
-    .join("");
-  gtBody.querySelectorAll(".gt-save").forEach((btn) => {
-    btn.addEventListener("click", () => saveGroundTruthRow(btn));
-  });
-  gtBody.querySelectorAll(".gt-count, .gt-coverage").forEach((input) => {
-    input.addEventListener("change", () => {
-      const row = input.closest("tr");
-      const grade = computeGrade(row);
-      const gradeEl = row.querySelector(".gt-grade");
-      gradeEl.textContent = grade;
-      gradeEl.className = `grade-chip gt-grade ${gradeClass(grade)}`;
-    });
-  });
-}
-
-function computeGrade(row) {
-  const coverage = parseFloat(row.querySelector(".gt-coverage").value) || 0;
-  const mold = parseInt(row.querySelectorAll(".gt-count")[0].value, 10) || 0;
-  const insect = parseInt(row.querySelectorAll(".gt-count")[1].value, 10) || 0;
-  if (mold > 0 || insect > 0 || coverage >= 0.1) return "Reject";
-  if (coverage >= 0.05) return "Class II";
-  if (coverage > 0) return "Class I";
-  return "Extra Class";
-}
-
-async function saveGroundTruthRow(btn) {
-  const row = btn.closest("tr");
-  const counts = row.querySelectorAll(".gt-count");
-  const payload = {
-    ear_id: row.dataset.ear,
-    variety: row.querySelector(".gt-variety").textContent,
-    coverage: row.querySelector(".gt-coverage").value,
-    mold_count: counts[0].value,
-    insect_count: counts[1].value,
-    missing_count: counts[2].value,
-    other_count: counts[3].value,
-  };
-  btn.disabled = true;
-  try {
-    const res = await apiFetch("/dataset/ground-truth", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await expectOk(res);
-    const gradeEl = row.querySelector(".gt-grade");
-    gradeEl.textContent = data.row.grade;
-    gradeEl.className = `grade-chip gt-grade ${gradeClass(data.row.grade)}`;
-    clearError();
-    await loadAll();
-  } catch (err) {
-    showError(err.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 function populateEarOptions(ears) {
   earOptions.innerHTML = ears.map((e) => `<option value="${e.ear_id}">`).join("");
 }
@@ -1553,25 +1428,6 @@ validateBtn.addEventListener("click", async () => {
   }
 });
 
-const exportGtBtn = document.getElementById("export-gt");
-exportGtBtn.addEventListener("click", () => {
-  if (!gtRowsData.length) {
-    showError("Nothing to export yet.");
-    return;
-  }
-  clearError();
-  const header = "ear_id,variety,coverage,mold_count,insect_count,missing_count,other_count,grade";
-  const lines = gtRowsData
-    .map((r) => [r.ear_id, r.variety, r.coverage, r.mold_count, r.insect_count, r.missing_count, r.other_count, r.grade].join(","));
-  const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "ground_truth.csv";
-  a.click();
-  URL.revokeObjectURL(url);
-});
-
 annotationExportButton.addEventListener("click", async () => {
   annotationExportButton.disabled = true;
   try {
@@ -1590,7 +1446,7 @@ annotationExportButton.addEventListener("click", async () => {
   }
 });
 
-statusFilter.addEventListener("change", () => renderEars(earsData, gtRowsData));
+statusFilter.addEventListener("change", () => renderEars(earsData));
 
 logoutButton.addEventListener("click", async () => {
   logoutButton.disabled = true;
