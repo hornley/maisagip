@@ -711,6 +711,9 @@ button.primary.small { width: auto; padding: 6px 13px; font-size: 0.76rem; }
   .dataset-shell .workspace-import .view-slots { grid-template-columns: 1fr; }
   .workspace-sidebar { top: 64px; }
   .annotation-mode .workspace-sidebar { top: 88px; }
+  .workspace-sidebar { gap: 3px; }
+  .workspace-sidebar-title { padding-right: 4px; }
+  .workspace-sidebar-link { padding-right: 7px; padding-left: 7px; font-size: 0.82rem; }
   .workspace-import, .workspace-ears, #overview-panel, #ears-panel { scroll-margin-top: 172px; }
   .wrap { padding: 20px 14px 56px; }
   .tagline { display: none; }
