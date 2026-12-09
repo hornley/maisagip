@@ -4,18 +4,20 @@ Use this guide against one immutable candidate commit. It covers the restricted 
 
 ## Candidate and isolated resources
 
-From the repository root, choose the commit under review and create a detached QA worktree. Keep the worktree and every resource below under one QA-owned temporary directory. Never point the server at the installed service, `/home/harley/Documents/maisagip`, or its database.
+From the repository root, choose the commit under review and create a detached QA worktree. Keep disposable app resources under the QA directory and preserve evidence in its own mode-0700 temporary directory. Never point the server at the installed service, `/home/harley/Documents/maisagip`, or its database.
 
 ```bash
 export REPO_ROOT="$(git rev-parse --show-toplevel)"
 export QA_ROOT="$(mktemp -d /tmp/maisagip-annotation-qa.XXXXXX)"
+export EVIDENCE_ROOT="$(mktemp -d /tmp/maisagip-annotation-evidence.XXXXXX)"
+chmod 0700 "$EVIDENCE_ROOT"
 export CANDIDATE_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 git -C "$REPO_ROOT" worktree add --detach "$QA_ROOT/app" "$CANDIDATE_SHA"
 cd "$QA_ROOT/app"
 python3 -m venv "$QA_ROOT/venv"
 "$QA_ROOT/venv/bin/python" -m pip install -r requirements.txt
 umask 077
-mkdir -m 0700 "$QA_ROOT/config" "$QA_ROOT/data" "$QA_ROOT/evidence"
+mkdir -m 0700 "$QA_ROOT/config" "$QA_ROOT/data"
 openssl rand -base64 48 > "$QA_ROOT/config/session.key"
 export MAISAGIP_ANNOTATION_DB="$QA_ROOT/data/annotation.sqlite3"
 export MAISAGIP_ANNOTATION_SECRET_FILE="$QA_ROOT/config/session.key"
@@ -26,6 +28,7 @@ Before starting the foreground server, print the exact environment exports for e
 ```bash
 printf 'export QA_ROOT=%q\n' "$QA_ROOT"
 printf 'export REPO_ROOT=%q\n' "$REPO_ROOT"
+printf 'export EVIDENCE_ROOT=%q\n' "$EVIDENCE_ROOT"
 printf 'export MAISAGIP_ANNOTATION_DB=%q\n' "$MAISAGIP_ANNOTATION_DB"
 printf 'export MAISAGIP_ANNOTATION_SECRET_FILE=%q\n' "$MAISAGIP_ANNOTATION_SECRET_FILE"
 ```
@@ -37,7 +40,7 @@ git -C "$QA_ROOT/app" rev-parse HEAD
 "$QA_ROOT/venv/bin/python" -m uvicorn backend.app.annotation_server:app --host 127.0.0.1 --port 18082
 ```
 
-In each additional terminal, paste all four exact export lines printed above, then use the QA worktree. Readiness must return `{"status":"ok"}` and the sign-in page must return HTTP 200:
+In each additional terminal, paste all five exact export lines printed above, then use the QA worktree. Readiness must return `{"status":"ok"}` and the sign-in page must return HTTP 200:
 
 ```bash
 cd "$QA_ROOT/app"
@@ -106,14 +109,16 @@ curl --fail --silent --show-error http://127.0.0.1:18083/health
 
 ## Evidence, side effects, and cleanup
 
-Save screenshots and concise observations under `$QA_ROOT/evidence/`, including candidate SHA, target URL/port, viewport, role, and outcomes. Never capture passwords, session cookies, CSRF values, or signing-key contents. The test creates two QA accounts, session rows, a temporary SQLite database, and QA ear image/label files in the detached worktree's `data/`; any annotation writes affect only those QA files. Avoid validation, split, export, or delete operations against non-QA records.
+Save screenshots and concise observations under `$EVIDENCE_ROOT/`, including candidate SHA, target URL/port, viewport, role, and outcomes. Never capture passwords, session cookies, CSRF values, or signing-key contents. The test creates two QA accounts, session rows, a temporary SQLite database, and QA ear image/label files in the detached worktree's `data/`; any annotation writes affect only those QA files. Avoid validation, split, export, or delete operations against non-QA records.
 
-After recording evidence, stop both server processes. Remove only the worktree and temporary directory created above:
+After recording evidence, stop both server processes. Remove only the worktree and disposable QA directory; retain the evidence directory at the printed `$EVIDENCE_ROOT` path:
 
 ```bash
 cd "$REPO_ROOT"
 git -C "$REPO_ROOT" worktree remove --force "$QA_ROOT/app"
 rm -rf -- "$QA_ROOT"
 ```
+
+Keep `$EVIDENCE_ROOT` intact for review and report its path with the candidate SHA.
 
 This guide does not certify a candidate by itself. Record each owner, annotator, and local/demo path actually completed, and leave any unrun path pending.
