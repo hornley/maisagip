@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Maisagip — Dataset</title>
-  <link rel="stylesheet" href="styles.css?v=annotation-preview-3">
+  <link rel="stylesheet" href="styles.css?v=annotation-sections-1">
 </head>
 <body>
   <header class="topbar">
@@ -23,11 +23,19 @@
     </div>
   </header>
 
+  <div class="dataset-shell">
+    <nav class="workspace-sidebar" aria-label="Dataset sections">
+      <span class="workspace-sidebar-title">Sections</span>
+      <a class="workspace-sidebar-link hidden" href="#import-section" data-owner-only>Import</a>
+      <a class="workspace-sidebar-link" href="#overview-panel">Overview</a>
+      <a class="workspace-sidebar-link" href="#ear-annotation-section">Ear annotation</a>
+    </nav>
+
   <main class="wrap wide">
     <header class="page-head">
       <div>
         <h1 class="page-title">Dataset</h1>
-        <p class="page-sub" id="page-subtitle">Import ears, track roll-view coverage, and record the ground truth used to grade them.</p>
+        <p class="page-sub" id="page-subtitle">Import ears, track annotation progress, and review each set of views.</p>
       </div>
       <div class="page-actions">
         <button type="button" id="annotation-export" class="ghost hidden" data-owner-only>Download annotations</button>
@@ -35,25 +43,9 @@
       </div>
     </header>
 
-    <section class="panel workspace-filters hidden" id="workspace-filters">
-      <div class="workspace-filter-copy">
-        <span class="field-note">FIELD DESK</span>
-        <h2 class="section-title">Assigned ears</h2>
-        <p id="workspace-hint" class="panel-hint" aria-live="polite">Your work is grouped by ear. All views stay together.</p>
-      </div>
-      <label class="field filter-field" for="status-filter">
-        <span>Show status</span>
-        <select id="status-filter" aria-label="Filter ears by annotation status">
-          <option value="all">All statuses</option>
-          <option value="unassigned">Unassigned</option>
-          <option value="assigned">Assigned</option>
-          <option value="in_progress">In progress</option>
-          <option value="complete">Complete</option>
-        </select>
-      </label>
-    </section>
-
-    <section class="panel import hidden" data-owner-only>
+    <section id="import-section" class="workspace-import hidden" data-owner-only aria-labelledby="import-section-title">
+      <h2 id="import-section-title" class="sr-only">Import</h2>
+    <section class="panel import">
       <div class="panel-head">
         <h2 class="section-title">Import a new ear</h2>
         <span class="panel-hint">Files land in the classifier and detector folders · HEIC/HEIF normalized to RGB JPEG for processing and training</span>
@@ -159,7 +151,7 @@
       </form>
     </section>
 
-    <section class="panel import bulk-import hidden" data-owner-only>
+    <section class="panel import bulk-import">
       <div class="panel-head">
         <h2 class="section-title">Bulk import ears</h2>
         <span class="panel-hint">Select all four views for multiple ears · source names are grouping keys only</span>
@@ -189,6 +181,7 @@
         </div>
       </form>
     </section>
+    </section>
 
     <section id="error" class="alert error hidden"></section>
 
@@ -206,9 +199,28 @@
       </div>
     </section>
 
+    <section id="ear-annotation-section" class="workspace-ears" aria-labelledby="ear-annotation-heading">
+    <section class="panel workspace-filters hidden" id="workspace-filters">
+      <div class="workspace-filter-copy">
+        <span class="field-note">FIELD DESK</span>
+        <h2 class="section-title">Assigned ears</h2>
+        <p id="workspace-hint" class="panel-hint" aria-live="polite">Your work is grouped by ear. All views stay together.</p>
+      </div>
+      <label class="field filter-field" for="status-filter">
+        <span>Show status</span>
+        <select id="status-filter" aria-label="Filter ears by annotation status">
+          <option value="all">All statuses</option>
+          <option value="unassigned">Unassigned</option>
+          <option value="assigned">Assigned</option>
+          <option value="in_progress">In progress</option>
+          <option value="complete">Complete</option>
+        </select>
+      </label>
+    </section>
+
     <section class="panel" id="ears-panel">
       <div class="panel-head">
-        <h2 class="section-title">Ears <span class="count-pill" id="ears-count"></span></h2>
+        <h2 id="ear-annotation-heading" class="section-title">Ear annotation <span class="count-pill" id="ears-count"></span></h2>
       </div>
       <div class="table-scroll">
         <table class="table" id="ears-table">
@@ -216,11 +228,8 @@
             <tr>
               <th>Ear</th>
               <th>Variety</th>
-              <th>Views</th>
-              <th>Labels</th>
               <th class="collaboration-column hidden">Status</th>
               <th class="assignment-column hidden">Assigned to</th>
-              <th class="ground-truth-column hidden" data-owner-only>Ground truth</th>
               <th class="col-action" aria-label="Annotation actions"></th>
             </tr>
           </thead>
@@ -228,35 +237,10 @@
         </table>
       </div>
     </section>
-
-    <section class="panel hidden" id="ground-truth-panel" data-owner-only>
-      <div class="panel-head">
-        <h2 class="section-title">Ground truth</h2>
-        <div class="panel-actions">
-          <span class="panel-hint">Coverage and counts compute the grade</span>
-          <button type="button" id="export-gt" class="ghost small">Export CSV</button>
-        </div>
-      </div>
-      <div class="table-scroll">
-        <table class="table" id="gt-table">
-          <thead>
-            <tr>
-              <th>Ear</th>
-              <th>Variety</th>
-              <th>Coverage</th>
-              <th>Mold</th>
-              <th>Insect</th>
-              <th>Missing</th>
-              <th>Other</th>
-              <th>Grade</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
     </section>
+
   </main>
+  </div>
 
   <dialog id="preview-modal" class="pv-modal">
     <div class="pv-head">
@@ -334,6 +318,6 @@
     </div>
   </dialog>
 
-  <script src="dataset.js?v=annotation-workspace-1"></script>
+  <script src="dataset.js?v=annotation-sections-1"></script>
 </body>
 </html>
