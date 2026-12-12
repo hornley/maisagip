@@ -77,15 +77,15 @@ Open `http://127.0.0.1:18082/login` in a browser. Use visible browser interactio
 
 ### Owner
 
-1. Sign in as `qa-owner`. Expect `#session-identity` to show `qa-owner · Owner`, the section navigation to contain Import, Overview, and Ear annotation, and owner controls to be visible.
-2. Follow `a[href="#import-section"]`. In `#ear-form`, leave `#ear-id` as `auto`, choose `#variety`, attach QA-owned image files through the `input[type="file"]` controls under `#view-slots`, and activate `#import-btn`. Expect the import status to report the created ear and the Overview counts to update. Record the generated ear ID shown in the status or table row, and use it in the remaining steps.
+1. Sign in as `qa-owner`. Expect `#session-identity` to show `qa-owner · Owner`, the `#workspace-sidebar` tablist to contain Import, Overview, and Ear annotation, and owner controls to be visible. The Import tab `#workspace-tab-import` is selected initially and controls `#import-section`; the other tabs control `#overview-panel` and `#ear-annotation-section`.
+2. Activate `#workspace-tab-import`. Expect `#import-section` to be the visible tabpanel and the Overview and Ear annotation panels to be hidden. In `#ear-form`, leave `#ear-id` as `auto`, choose `#variety`, attach QA-owned image files through the `input[type="file"]` controls under `#view-slots`, and activate `#import-btn`. Expect the import status to report the created ear and the Overview counts to update. Record the generated ear ID shown in the status or table row, and use it in the remaining steps.
 3. In the ear table `#ears-table`, confirm the recorded ID's row shows ear, variety, status, assignment, and actions; it has no Views, Labels, or Ground truth columns. Activate its Details control and confirm view and label information remains available.
 4. Use the recorded ID's row assignment control to assign the QA ear to `qa-annotator`. Expect the row's assignee to update. The owner can still use the Ear annotation status filter `#status-filter` and the row's delete action.
-5. At phone width, follow `a[href="#ear-annotation-section"]`. Expect the compact section navigation and status filter to remain within the page width; only the ear table may scroll horizontally.
+5. At phone width, activate `#workspace-tab-ears`. Expect the compact horizontal tablist and status filter to remain within the page width; only the ear table may scroll horizontally. Confirm the Ear annotation panel is visible and the other tabpanels are hidden.
 
 ### Annotator
 
-1. Sign out with `#logout-button`, then sign in as `qa-annotator`. Expect `#session-identity` to show `qa-annotator · Annotator`; Import and owner-only controls must be hidden.
+1. Sign out with `#logout-button`, then sign in as `qa-annotator`. Expect `#session-identity` to show `qa-annotator · Annotator`; Import and owner-only controls must be hidden. The Import tab is absent from the tablist, and `#workspace-tab-ears` is selected initially with `#ear-annotation-section` visible.
 2. In `#status-filter`, select Assigned. Expect the ear with the recorded ID to remain visible. Activate its Draw boxes action. Expect the annotation dialog `#annotator-modal` to open with the view controls, class choices, image canvas, box list, and Save view action.
 3. Select the `corn_ear` class and draw a box on the QA image. Save with `#annotator-save`; expect a saved confirmation and the recorded ID's status to change to in progress. Do not use existing dataset images.
 4. Sign out and sign back in as owner. Expect the recorded ID's status to show in progress. Mark that QA ear complete using its completion action and confirm the status filter can show Complete.
@@ -99,7 +99,7 @@ cd "$QA_ROOT/app"
 "$QA_ROOT/venv/bin/python" -m uvicorn backend.app.main:app --host 127.0.0.1 --port 18083
 ```
 
-Open `http://127.0.0.1:18083/dataset.html`. Expect the Import section and local dataset actions, with no sign-in controls or collaboration status filter. Follow Overview and Ear annotation anchors. Confirm compact ear rows and the Details view/label information. The inspection app is a separate local/demo path; it does not exercise owner/annotator access controls.
+Open `http://127.0.0.1:18083/dataset.html`. Expect local owner mode to select the Import tab initially, with local dataset actions and no sign-in controls or collaboration status filter. Use `#workspace-tab-overview` and `#workspace-tab-ears` to switch panels; each selected tab has `aria-selected="true"`, and its associated tabpanel is visible while the other panels are hidden. Confirm compact ear rows and the Details view/label information. The inspection app is a separate local/demo path; it does not exercise owner/annotator access controls.
 
 The candidate SHA remains the one recorded before either server starts. Confirm local-mode readiness with:
 
