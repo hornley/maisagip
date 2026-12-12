@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Maisagip — Dataset</title>
-  <link rel="stylesheet" href="styles.css?v=annotation-sections-1">
+  <link rel="stylesheet" href="styles.css?v=annotation-sections-3">
 </head>
 <body>
   <header class="topbar">
@@ -24,11 +24,11 @@
   </header>
 
   <div class="dataset-shell">
-    <nav class="workspace-sidebar" aria-label="Dataset sections">
+    <nav class="workspace-sidebar" role="tablist" aria-label="Dataset sections">
       <span class="workspace-sidebar-title">Sections</span>
-      <a class="workspace-sidebar-link hidden" href="#import-section" data-owner-only>Import</a>
-      <a class="workspace-sidebar-link" href="#overview-panel">Overview</a>
-      <a class="workspace-sidebar-link" href="#ear-annotation-section">Ear annotation</a>
+      <button type="button" class="workspace-sidebar-link hidden" id="workspace-tab-import" role="tab" aria-controls="import-section" aria-selected="false" data-workspace-section="import" data-owner-only>Import</button>
+      <button type="button" class="workspace-sidebar-link" id="workspace-tab-overview" role="tab" aria-controls="overview-panel" aria-selected="false" data-workspace-section="overview">Overview</button>
+      <button type="button" class="workspace-sidebar-link" id="workspace-tab-ears" role="tab" aria-controls="ear-annotation-section" aria-selected="false" data-workspace-section="ears">Ear annotation</button>
     </nav>
 
   <main class="wrap wide">
@@ -43,7 +43,7 @@
       </div>
     </header>
 
-    <section id="import-section" class="workspace-import hidden" data-owner-only aria-labelledby="import-section-title">
+    <section id="import-section" class="workspace-import hidden" role="tabpanel" tabindex="0" aria-labelledby="workspace-tab-import" data-owner-only>
       <h2 id="import-section-title" class="sr-only">Import</h2>
     <section class="panel import">
       <div class="panel-head">
@@ -185,7 +185,7 @@
 
     <section id="error" class="alert error hidden"></section>
 
-    <section class="panel" id="overview-panel">
+    <section class="panel hidden" id="overview-panel" role="tabpanel" tabindex="0" aria-labelledby="workspace-tab-overview">
       <div class="panel-head">
         <h2 class="section-title">Overview</h2>
       </div>
@@ -199,7 +199,7 @@
       </div>
     </section>
 
-    <section id="ear-annotation-section" class="workspace-ears" aria-labelledby="ear-annotation-heading">
+    <section id="ear-annotation-section" class="workspace-ears hidden" role="tabpanel" tabindex="0" aria-labelledby="workspace-tab-ears">
     <section class="panel workspace-filters hidden" id="workspace-filters">
       <div class="workspace-filter-copy">
         <span class="field-note">FIELD DESK</span>

@@ -60,14 +60,14 @@ def test_build_data_yaml_writes_shared_absolute_dataset_definition(tmp_path):
         "train: images/train\n"
         "val: images/val\n"
         "test: images/test\n"
-        f"nc: {len(config.DEFECT_CLASSES)}\n"
-        f"names: {config.DEFECT_CLASSES}\n"
+        f"nc: {len(config.ANNOTATION_CLASSES)}\n"
+        f"names: {config.ANNOTATION_CLASSES}\n"
     )
     assert content.endswith("\n")
     assert not (tmp_path / "comparison" / "weights").exists()
-    assert f"nc: {len(config.DEFECT_CLASSES)}" in content
+    assert f"nc: {len(config.ANNOTATION_CLASSES)}" in content
     assert "shriveled_kernels" in content
-    assert config.DEFECT_CLASSES[-1] == "shriveled_kernels"
+    assert config.ANNOTATION_CLASSES[-1] == "unfilled_tip"
 
 
 def test_build_yolov7_data_yaml_writes_absolute_split_paths(tmp_path):
@@ -81,8 +81,8 @@ def test_build_yolov7_data_yaml_writes_absolute_split_paths(tmp_path):
         f"train: {(root / 'images/train').resolve().as_posix()}\n"
         f"val: {(root / 'images/val').resolve().as_posix()}\n"
         f"test: {(root / 'images/test').resolve().as_posix()}\n"
-        f"nc: {len(config.DEFECT_CLASSES)}\n"
-        f"names: {config.DEFECT_CLASSES}\n"
+        f"nc: {len(config.ANNOTATION_CLASSES)}\n"
+        f"names: {config.ANNOTATION_CLASSES}\n"
     )
     assert "path:" not in content
     assert output.parent.is_dir()

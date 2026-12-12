@@ -910,7 +910,7 @@ def dataset_stats(request: Request):
         path for path in _iter_regular_files(_detector_images(), IMAGE_EXTS)
         if assigned_ids is None or parse_ear_id(path) in assigned_ids
     )
-    boxes_per_class = [0] * len(config.DEFECT_CLASSES)
+    boxes_per_class = [0] * len(config.ANNOTATION_CLASSES)
     missing_labels = []
     for img in detector_images:
         label = _detector_labels() / f"{img.stem}.txt"
@@ -925,7 +925,7 @@ def dataset_stats(request: Request):
                 if parts:
                     try:
                         cls_idx = int(parts[0])
-                        if 0 <= cls_idx < len(config.DEFECT_CLASSES):
+                        if 0 <= cls_idx < len(config.ANNOTATION_CLASSES):
                             boxes_per_class[cls_idx] += 1
                     except ValueError:
                         continue
@@ -944,7 +944,7 @@ def dataset_stats(request: Request):
         "detector_images": len(detector_images),
         "detector_labels": len(detector_images) - len(missing_labels),
         "missing_labels": missing_labels,
-        "boxes_per_class": dict(zip(config.DEFECT_CLASSES, boxes_per_class)),
+        "boxes_per_class": dict(zip(config.ANNOTATION_CLASSES, boxes_per_class)),
         "ears": len(ears),
         "incomplete_ears": incomplete,
     }

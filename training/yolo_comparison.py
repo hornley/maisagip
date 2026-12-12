@@ -52,8 +52,8 @@ def build_data_yaml(out_path, root, nc=None, names=None):
     """Write the detector dataset YAML shared by all YOLO training paths."""
     root = Path(root).resolve()
     out_path = Path(out_path)
-    nc = len(config.DEFECT_CLASSES) if nc is None else nc
-    names = config.DEFECT_CLASSES if names is None else names
+    nc = len(config.ANNOTATION_CLASSES) if nc is None else nc
+    names = config.ANNOTATION_CLASSES if names is None else names
 
     segments = [f"path: {root.as_posix()}"]
     for split in RATIOS:
@@ -68,8 +68,8 @@ def build_yolov7_data_yaml(out_path, root, nc=None, names=None):
     """Write the absolute-path dataset YAML required by native YOLOv7."""
     root = Path(root).expanduser().resolve()
     out_path = Path(out_path)
-    nc = len(config.DEFECT_CLASSES) if nc is None else nc
-    names = config.DEFECT_CLASSES if names is None else names
+    nc = len(config.ANNOTATION_CLASSES) if nc is None else nc
+    names = config.ANNOTATION_CLASSES if names is None else names
 
     segments = []
     for split in RATIOS:

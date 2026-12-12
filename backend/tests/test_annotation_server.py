@@ -11,7 +11,7 @@ def test_restricted_routes_and_static_allowlist(monkeypatch, tmp_path):
     (tmp_path / "dataset.html").write_text('<a class="active" href="dataset.html">Dataset</a><script src="dataset.js"></script>')
     client = TestClient(annotation_server.app, base_url="https://pcbox.ostrich-clownfish.ts.net:10000")
 
-    paths = {route.path for route in annotation_server.app.routes}
+    paths = set(annotation_server.app.openapi()["paths"])
     assert "/inspect" not in paths
     assert not any(path.startswith("/report") or path.startswith("/history") for path in paths)
     assert client.get("/", follow_redirects=False).status_code == 303

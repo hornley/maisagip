@@ -152,8 +152,8 @@ def _assign(ears_by_variety: dict[str, set[str]]) -> dict[str, str]:
 def _detector_yaml() -> str:
     lines = ["path: data/detector"]
     lines.extend(f"{split}: images/{split}" for split in SPLITS)
-    lines.append(f"nc: {len(config.DEFECT_CLASSES)}")
-    lines.append(f"names: {list(config.DEFECT_CLASSES)!r}")
+    lines.append(f"nc: {len(config.ANNOTATION_CLASSES)}")
+    lines.append(f"names: {list(config.ANNOTATION_CLASSES)!r}")
     return "\n".join(lines) + "\n"
 
 
@@ -185,7 +185,7 @@ with seed {SEED}. Exact IDs and class counts are in `manifest.json`.
 
 {split_lines}
 
-The detector taxonomy has {len(config.DEFECT_CLASSES)} classes. The current
+The detector taxonomy has {len(config.ANNOTATION_CLASSES)} classes. The current
 snapshot has {manifest['detector_class_counts'].get('shriveled_kernels', 0)}
 `shriveled_kernels` boxes. When this count is zero, the detector cannot learn
 or be meaningfully evaluated for that defect. Rebuild the ZIP after annotating
@@ -251,7 +251,7 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
     for stem, label in labels.items():
         for line in label.read_text(encoding="utf-8").splitlines():
             if line.strip():
-                class_name = config.DEFECT_CLASSES[int(line.split()[0])]
+                class_name = config.ANNOTATION_CLASSES[int(line.split()[0])]
                 class_counts[class_name] += 1
                 split_class_counts[assignments[_ear(stem)]][class_name] += 1
     manifest = {
@@ -260,8 +260,8 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
         "ear_varieties": {
             ear: variety for variety, ears in ears_by_variety.items() for ear in ears
         },
-        "detector_classes": list(config.DEFECT_CLASSES),
-        "detector_class_counts": {name: class_counts[name] for name in config.DEFECT_CLASSES},
+        "detector_classes": list(config.ANNOTATION_CLASSES),
+        "detector_class_counts": {name: class_counts[name] for name in config.ANNOTATION_CLASSES},
         "splits": {},
     }
     for split in SPLITS:
@@ -275,7 +275,7 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
                 for variety, variety_ears in ears_by_variety.items()
             },
             "detector_class_counts": {
-                name: split_class_counts[split][name] for name in config.DEFECT_CLASSES
+                name: split_class_counts[split][name] for name in config.ANNOTATION_CLASSES
             },
         }
 

@@ -26,6 +26,17 @@ DEFECT_CLASSES = [
     "ear_decay",
     "shriveled_kernels",
 ]
+ANNOTATION_CLASSES = [
+    "corn_ear",
+    "mold",
+    "insect_damage",
+    "discoloration",
+    "deformity",
+    "missing_kernels",
+    "decay",
+    "shriveled_kernels",
+    "unfilled_tip",
+]
 
 IMAGE_TARGET_SIZE = 448
 DETECTOR_IMAGE_SIZE = 640

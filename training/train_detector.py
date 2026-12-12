@@ -61,7 +61,7 @@ def main():
 
     data_root = config.DATA_DIR / "detector"
     data_yaml = data_root / "data.yaml"
-    build_data_yaml(data_yaml, data_root, len(config.DEFECT_CLASSES), config.DEFECT_CLASSES)
+    build_data_yaml(data_yaml, data_root, len(config.ANNOTATION_CLASSES), config.ANNOTATION_CLASSES)
 
     from ultralytics import YOLO
 
