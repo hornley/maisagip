@@ -359,7 +359,7 @@ def test_comparison_does_not_write_production_weights(tmp_path, monkeypatch):
     assert not production_weights.exists()
 
 
-def test_train_detector_copies_best_weights_from_each_actual_run(tmp_path, monkeypatch):
+def test_train_detector_preserves_each_run_without_overwriting_inference(tmp_path, monkeypatch, capsys):
     from training import train_detector
 
     data_root = tmp_path / "detector"
@@ -387,10 +387,16 @@ def test_train_detector_copies_best_weights_from_each_actual_run(tmp_path, monke
 
     monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeModel))
     train_detector.main()
-    assert production_weights.read_text(encoding="utf-8") == "corn_detector"
+    first = project_root / "runs" / "detect" / "corn_detector" / "weights" / "best.pt"
+    assert first.read_text(encoding="utf-8") == "corn_detector"
+    assert str(first) in capsys.readouterr().out
+    assert not production_weights.exists()
 
     train_detector.main()
-    assert production_weights.read_text(encoding="utf-8") == "corn_detector2"
+    second = project_root / "runs" / "detect" / "corn_detector2" / "weights" / "best.pt"
+    assert second.read_text(encoding="utf-8") == "corn_detector2"
+    assert str(second) in capsys.readouterr().out
+    assert not production_weights.exists()
 
 
 def test_dry_run_does_not_import_ultralytics_in_fresh_process(tmp_path):
