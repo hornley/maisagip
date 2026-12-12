@@ -1461,6 +1461,7 @@ validateBtn.addEventListener("click", async () => {
       problemsIcon.className = "problems-icon warn";
       problemList.innerHTML = data.problems.map((p) => `<li>${p}</li>`).join("");
     }
+    selectWorkspaceSection("overview", true);
     problemsWrap.classList.remove("hidden");
   } catch (err) {
     showError(err.message);
