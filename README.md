@@ -187,10 +187,12 @@ python -m training.train_classifier --epochs 30
 python -m training.train_detector --epochs 100
 ```
 
-`training.train_detector` remains a YOLO11n box-detector training utility and writes
-`data/weights/corn_yolov11n.pt`; it does not create the YOLO11s inference checkpoint
-or the YOLO11s-seg ear segmenter. The current inference weights are loaded from the
-paths listed above. Comparison runs do not change or populate `data/weights/`.
+`training.train_detector` trains the nine annotation classes and leaves its best
+checkpoint under `runs/detect/corn_detector/weights/best.pt`. It does not replace
+`data/weights/corn_yolov11n.pt`, which is consumed by the eight-class production
+detector, and it does not create the YOLO11s inference checkpoint or YOLO11s-seg ear
+segmenter. Promote a checkpoint only after adapting and validating its class map for
+the inference API. Comparison runs do not change or populate `data/weights/`.
 
 ### Combined Colab experiment
 

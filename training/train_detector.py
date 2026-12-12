@@ -61,7 +61,7 @@ def main():
 
     data_root = config.DATA_DIR / "detector"
     data_yaml = data_root / "data.yaml"
-    build_data_yaml(data_yaml, data_root, len(config.DEFECT_CLASSES), config.DEFECT_CLASSES)
+    build_data_yaml(data_yaml, data_root, len(config.ANNOTATION_CLASSES), config.ANNOTATION_CLASSES)
 
     from ultralytics import YOLO
 
@@ -79,9 +79,7 @@ def main():
 
     best_pt = _best_weights_from_training(train_result, model, project, "corn_detector")
     if best_pt is not None and best_pt.is_file():
-        config.DETECTOR_WEIGHTS.parent.mkdir(parents=True, exist_ok=True)
-        config.DETECTOR_WEIGHTS.write_bytes(best_pt.read_bytes())
-        print(f"Saved detector weights to {config.DETECTOR_WEIGHTS}")
+        print(f"Training complete. Best checkpoint: {best_pt}")
 
 
 if __name__ == "__main__":

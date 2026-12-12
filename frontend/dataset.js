@@ -16,6 +16,7 @@ const earsBody = document.querySelector("#ears-table tbody");
 const earsCountEl = document.getElementById("ears-count");
 const workspaceFilters = document.getElementById("workspace-filters");
 const statusFilter = document.getElementById("status-filter");
+const workspaceTabs = [...document.querySelectorAll("[data-workspace-section]")];
 const sessionControls = document.getElementById("session-controls");
 const sessionIdentity = document.getElementById("session-identity");
 const logoutButton = document.getElementById("logout-button");
@@ -31,7 +32,7 @@ const bulkSummary = document.getElementById("bulk-summary");
 const bulkImportBtn = document.getElementById("bulk-import-btn");
 const bulkStatus = document.getElementById("bulk-status");
 
-const PV_CLASSES = ["corn_ear", "mold", "insect_damage", "discoloration", "deformity", "missing_kernels", "ear_decay", "shriveled_kernels"];
+const PV_CLASSES = ["corn_ear", "mold", "insect_damage", "discoloration", "deformity", "missing_kernels", "decay", "shriveled_kernels", "unfilled_tip"];
 const annotatorHelp = document.querySelector(".annotator-help");
 if (annotatorHelp) {
   const classShortcutHint = annotatorHelp.querySelector("b");
@@ -45,8 +46,9 @@ const PV_COLORS = {
   discoloration: "#ff9800",
   deformity: "#2196f3",
   missing_kernels: "#00bcd4",
-  ear_decay: "#795548",
+  decay: "#795548",
   shriveled_kernels: "#ffc107",
+  unfilled_tip: "#e91e63",
 };
 
 const pvModal = document.getElementById("preview-modal");
@@ -121,6 +123,44 @@ function isOwner() {
 function isCollaborative() {
   return !localOwnerMode && Boolean(sessionActor);
 }
+
+function selectWorkspaceSection(section, focus = false) {
+  const selectedTab = workspaceTabs.find((tab) => tab.dataset.workspaceSection === section);
+  if (!selectedTab || selectedTab.classList.contains("hidden")) return false;
+  workspaceTabs.forEach((tab) => {
+    const selected = tab === selectedTab;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls"))?.classList.toggle("hidden", !selected);
+  });
+  if (focus) selectedTab.focus();
+  return true;
+}
+
+function configureWorkspaceSectionNavigation() {
+  const preferredSection = isCollaborative() && !isOwner() ? "ears" : "import";
+  if (!selectWorkspaceSection(preferredSection)) {
+    const firstTab = workspaceTabs.find((tab) => !tab.classList.contains("hidden"));
+    if (firstTab) selectWorkspaceSection(firstTab.dataset.workspaceSection);
+  }
+}
+
+workspaceTabs.forEach((tab) => {
+  tab.addEventListener("click", () => selectWorkspaceSection(tab.dataset.workspaceSection));
+  tab.addEventListener("keydown", (event) => {
+    const visibleTabs = workspaceTabs.filter((candidate) => !candidate.classList.contains("hidden"));
+    const currentIndex = visibleTabs.indexOf(tab);
+    let nextIndex = currentIndex;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = (currentIndex + 1) % visibleTabs.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = visibleTabs.length - 1;
+    else return;
+    event.preventDefault();
+    selectWorkspaceSection(visibleTabs[nextIndex].dataset.workspaceSection, true);
+  });
+});
 
 function mutationHeaders(headers = {}) {
   const result = new Headers(headers);
@@ -254,6 +294,7 @@ function configureWorkspace() {
   } else {
     document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.add("hidden"));
   }
+  configureWorkspaceSectionNavigation();
 }
 
 function renderStats(stats) {
@@ -1420,6 +1461,7 @@ validateBtn.addEventListener("click", async () => {
       problemsIcon.className = "problems-icon warn";
       problemList.innerHTML = data.problems.map((p) => `<li>${p}</li>`).join("");
     }
+    selectWorkspaceSection("overview", true);
     problemsWrap.classList.remove("hidden");
   } catch (err) {
     showError(err.message);

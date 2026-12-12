@@ -60,14 +60,14 @@ def test_build_data_yaml_writes_shared_absolute_dataset_definition(tmp_path):
         "train: images/train\n"
         "val: images/val\n"
         "test: images/test\n"
-        f"nc: {len(config.DEFECT_CLASSES)}\n"
-        f"names: {config.DEFECT_CLASSES}\n"
+        f"nc: {len(config.ANNOTATION_CLASSES)}\n"
+        f"names: {config.ANNOTATION_CLASSES}\n"
     )
     assert content.endswith("\n")
     assert not (tmp_path / "comparison" / "weights").exists()
-    assert f"nc: {len(config.DEFECT_CLASSES)}" in content
+    assert f"nc: {len(config.ANNOTATION_CLASSES)}" in content
     assert "shriveled_kernels" in content
-    assert config.DEFECT_CLASSES[-1] == "shriveled_kernels"
+    assert config.ANNOTATION_CLASSES[-1] == "unfilled_tip"
 
 
 def test_build_yolov7_data_yaml_writes_absolute_split_paths(tmp_path):
@@ -81,8 +81,8 @@ def test_build_yolov7_data_yaml_writes_absolute_split_paths(tmp_path):
         f"train: {(root / 'images/train').resolve().as_posix()}\n"
         f"val: {(root / 'images/val').resolve().as_posix()}\n"
         f"test: {(root / 'images/test').resolve().as_posix()}\n"
-        f"nc: {len(config.DEFECT_CLASSES)}\n"
-        f"names: {config.DEFECT_CLASSES}\n"
+        f"nc: {len(config.ANNOTATION_CLASSES)}\n"
+        f"names: {config.ANNOTATION_CLASSES}\n"
     )
     assert "path:" not in content
     assert output.parent.is_dir()
@@ -359,7 +359,7 @@ def test_comparison_does_not_write_production_weights(tmp_path, monkeypatch):
     assert not production_weights.exists()
 
 
-def test_train_detector_copies_best_weights_from_each_actual_run(tmp_path, monkeypatch):
+def test_train_detector_preserves_each_run_without_overwriting_inference(tmp_path, monkeypatch, capsys):
     from training import train_detector
 
     data_root = tmp_path / "detector"
@@ -387,10 +387,16 @@ def test_train_detector_copies_best_weights_from_each_actual_run(tmp_path, monke
 
     monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=FakeModel))
     train_detector.main()
-    assert production_weights.read_text(encoding="utf-8") == "corn_detector"
+    first = project_root / "runs" / "detect" / "corn_detector" / "weights" / "best.pt"
+    assert first.read_text(encoding="utf-8") == "corn_detector"
+    assert str(first) in capsys.readouterr().out
+    assert not production_weights.exists()
 
     train_detector.main()
-    assert production_weights.read_text(encoding="utf-8") == "corn_detector2"
+    second = project_root / "runs" / "detect" / "corn_detector2" / "weights" / "best.pt"
+    assert second.read_text(encoding="utf-8") == "corn_detector2"
+    assert str(second) in capsys.readouterr().out
+    assert not production_weights.exists()
 
 
 def test_dry_run_does_not_import_ultralytics_in_fresh_process(tmp_path):

@@ -4,6 +4,7 @@ from zipfile import ZipFile
 import pytest
 
 from training.prepare_cloud_bundle import _REQUIRED_FILES, create_bundle
+from backend.app.config import ANNOTATION_CLASSES
 
 
 def _project(tmp_path):
@@ -45,7 +46,8 @@ def test_create_bundle_contains_aligned_portable_snapshot(tmp_path):
         assert "manifest.json" in names
         yaml = archive.read("data/detector/data.yaml").decode()
         assert "path: data/detector" in yaml
-        assert "nc: 8" in yaml
+        assert f"nc: {len(ANNOTATION_CLASSES)}" in yaml
+        assert f"names: {list(ANNOTATION_CLASSES)!r}" in yaml
         assert "shriveled_kernels" in yaml
         readme = archive.read("CLOUD_README.md").decode()
         assert "cannot learn" in readme

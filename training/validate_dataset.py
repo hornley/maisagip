@@ -34,9 +34,9 @@ def check_label_lines(label_name, lines, problems):
         except ValueError:
             problems.append(f"{label_name}:{line_no} class not an integer: {cls}")
             continue
-        if not 0 <= cls_idx < len(config.DEFECT_CLASSES):
+        if not 0 <= cls_idx < len(config.ANNOTATION_CLASSES):
             problems.append(
-                f"{label_name}:{line_no} class {cls_idx} out of range 0..{len(config.DEFECT_CLASSES) - 1}"
+                f"{label_name}:{line_no} class {cls_idx} out of range 0..{len(config.ANNOTATION_CLASSES) - 1}"
             )
             valid_line = False
         coordinates = {}
