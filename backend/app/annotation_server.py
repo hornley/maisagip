@@ -23,6 +23,7 @@ _DATASET_ROUTE_METHODS = {
     ("/dataset/validate", "GET"),
     ("/dataset/ears", "POST"),
     ("/dataset/bulk-ears", "POST"),
+    ("/dataset/bulk-images", "POST"),
     ("/dataset/ears/{ear_id}/labels", "POST"),
     ("/dataset/ears/{ear_id}/labels/bulk", "PUT"),
     ("/dataset/ears/{ear_id}/labels/{view}", "PUT"),

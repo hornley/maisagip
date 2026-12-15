@@ -17,7 +17,8 @@ SPLITS = ("train", "val", "test")
 VARIETIES = ("white_corn", "yellow_sweet_corn")
 VIEWS = (1, 2, 3, 4)
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
-EAR_ID = re.compile(r"^ear\d{3}$")
+EAR_ID = re.compile(r"^ear\d{3,}$")
+IMAGE_STEM = re.compile(r"^(ear\d{3,})_v[1-4]$", re.IGNORECASE)
 
 
 def _load_manifest(path: Path) -> dict:
@@ -64,9 +65,31 @@ def _preflight(
     manifest: dict, data_root: Path
 ) -> list[tuple[Path, Path]]:
     pairs: list[tuple[Path, Path]] = []
-    for split, ear, variety in _assignments(manifest):
-        for view in VIEWS:
-            stem = f"{ear}_v{view}"
+    assignments = _assignments(manifest)
+    images_by_ear = {}
+    for split in SPLITS:
+        listed = manifest["splits"][split].get("images")
+        if listed is None:
+            continue
+        if not isinstance(listed, list) or any(
+            not isinstance(stem, str) or not IMAGE_STEM.fullmatch(stem) for stem in listed
+        ) or len(listed) != len(set(listed)):
+            raise ValueError(f"Invalid images list in split {split!r}")
+        assigned = {ear for item_split, ear, _ in assignments if item_split == split}
+        for stem in listed:
+            ear = IMAGE_STEM.fullmatch(stem).group(1).lower()
+            if ear not in assigned:
+                raise ValueError(f"Image listed for an unassigned ear in split {split!r}")
+            images_by_ear.setdefault((split, ear), []).append(stem)
+    for split, ear, variety in assignments:
+        listed = manifest["splits"][split].get("images")
+        if listed is None:
+            stems = [f"{ear}_v{view}" for view in VIEWS]
+        else:
+            stems = images_by_ear.get((split, ear), [])
+            if not stems:
+                raise ValueError(f"No detector images listed for {ear}")
+        for stem in stems:
             source_dir = data_root / "detector" / "images" / split
             matches = [
                 path for path in source_dir.glob(f"{stem}.*")

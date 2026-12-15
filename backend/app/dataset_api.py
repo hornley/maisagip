@@ -447,16 +447,14 @@ def _ear_numbers() -> set:
 
 def _normalize_ear_id(raw: str) -> str:
     value = raw.strip()
-    if not re.fullmatch(r"ear\d{3}", value):
-        raise HTTPException(status_code=400, detail=f"Invalid ear id '{raw}'; expected 'earNNN'.")
+    if not re.fullmatch(r"ear\d{3,}", value):
+        raise HTTPException(status_code=400, detail=f"Invalid ear id '{raw}'; expected 'earNNN' or longer.")
     return value
 
 
 def _next_ear_id() -> str:
     numbers = _ear_numbers()
     next_num = (max(numbers) + 1) if numbers else 1
-    if next_num > 999:
-        raise HTTPException(status_code=400, detail="No dataset ear IDs remain in the ear001–ear999 range.")
     return f"ear{next_num:03d}"
 
 
@@ -935,7 +933,7 @@ def dataset_stats(request: Request):
     incomplete = [
         {"ear_id": key, "views": len(info["views"])}
         for key, info in sorted(ears.items())
-        if len(info["views"]) < config.VIEWS_PER_EAR
+        if not info["views"]
     ]
 
     return {
@@ -1099,6 +1097,53 @@ async def upload_ear(
     _commit_upload(plans, variety, ear_id_value)
 
     return {"ear_id": ear_id_value, "views_added": len(plans), "labels_added": len(labels)}
+
+
+@router.post("/bulk-images")
+async def upload_bulk_images(
+    request: Request,
+    variety: str = Form(...),
+    images: List[UploadFile] = File(...),
+):
+    _require_owner_if_authenticated(request)
+    _validate_dirs()
+    if variety not in config.VARIETY_CLASSES:
+        raise HTTPException(status_code=400, detail=f"Unknown variety '{variety}'.")
+    if not images:
+        raise HTTPException(status_code=400, detail="At least one image is required.")
+    existing_hashes = _existing_image_hashes()
+    uploaded_hashes = set()
+    next_number = max(_ear_numbers(), default=0) + 1
+    batch = []
+    for upload in images:
+        filename = _safe_original_name(upload.filename or "upload")
+        if Path(filename).suffix.lower() not in IMAGE_EXTS:
+            raise HTTPException(status_code=400, detail=f"{filename}: unsupported image type.")
+        content = await upload.read()
+        if not content:
+            raise HTTPException(status_code=400, detail=f"Empty upload: {filename}")
+        try:
+            normalized_image, canonical = image_io.normalize_image_bytes(content)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"{filename}: not a decodable image ({exc})")
+        digest = _normalized_pixel_digest(normalized_image)
+        if digest in uploaded_hashes:
+            raise HTTPException(status_code=400, detail=f"{filename}: duplicated in this batch.")
+        if digest in existing_hashes:
+            raise HTTPException(status_code=400, detail=f"{filename}: already imported as {existing_hashes[digest]}.")
+        uploaded_hashes.add(digest)
+        ear_id_value = f"ear{next_number:03d}"
+        next_number += 1
+        plans = [{
+            "index": 1,
+            "original": content,
+            "canonical": canonical,
+            "archive_path": _archive_path(ear_id_value, filename),
+        }]
+        _validate_upload_targets(plans, variety, ear_id_value)
+        batch.append({"ear_id": ear_id_value, "variety": variety, "plans": plans})
+    _commit_upload_batch(batch)
+    return {"images_imported": len(batch), "ear_ids": [entry["ear_id"] for entry in batch]}
 
 
 @router.post("/bulk-ears")

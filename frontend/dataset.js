@@ -23,7 +23,6 @@ const pageSubtitle = document.getElementById("page-subtitle");
 const workspaceHint = document.getElementById("workspace-hint");
 const annotationExportButton = document.getElementById("annotation-export");
 const annotatorReloadButton = document.getElementById("annotator-reload");
-const VIEW_ANGLES = ["0°", "90°", "180°", "270°"];
 const bulkForm = document.getElementById("bulk-form");
 const bulkVariety = document.getElementById("bulk-variety");
 const bulkImages = document.getElementById("bulk-images");
@@ -244,22 +243,22 @@ function configureWorkspace() {
     sessionIdentity.textContent = `${sessionActor.username} · ${owner ? "Owner" : "Annotator"}`;
     document.getElementById("workspace-tagline").textContent = "Annotation field desk";
     pageSubtitle.textContent = owner
-      ? "Assign complete ears, review progress, and keep every view in one shared field record."
-      : "Work through your assigned ears. Every view stays with the same ear and saves as you go.";
+      ? "Import images, assign them, and review annotation progress."
+      : "Work through your assigned images and save annotations as you go.";
     document.getElementById("overview-panel").classList.toggle("owner-overview", owner);
     document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.remove("hidden"));
     workspaceHint.textContent = owner
-      ? "Use whole-ear assignments to balance the queue; work stays together across all views."
-      : "Your work is grouped by ear. All views stay together in one assignment.";
+      ? "Assign images to annotators and track their progress."
+      : "Your assigned images appear here.";
   } else {
     document.querySelectorAll(".collaboration-column, .assignment-column").forEach((element) => element.classList.add("hidden"));
   }
 }
 
 function renderStats(stats) {
-  const incomplete = stats.incomplete_ears.length;
-  const complete = stats.ears - incomplete;
-  const completePct = stats.ears ? Math.round((complete / stats.ears) * 100) : 0;
+  const incomplete = stats.missing_labels.length;
+  const complete = Math.max(0, stats.detector_images - incomplete);
+  const completePct = stats.detector_images ? Math.round((complete / stats.detector_images) * 100) : 0;
   const labelPct = stats.detector_images ? Math.round((stats.detector_labels / stats.detector_images) * 100) : 0;
 
   const varieties = Object.entries(stats.classifier_images)
@@ -282,7 +281,7 @@ function renderStats(stats) {
       <article class="stat-card lead">
         <span class="stat-card-label">Ears in dataset</span>
         <span class="stat-card-value">${stats.ears}</span>
-        <span class="stat-card-note ${incomplete ? "bad" : "good"}">${incomplete ? `${incomplete} incomplete<em> · ${stats.missing_labels.length} label missing</em>` : "all complete"}</span>
+        <span class="stat-card-note ${incomplete ? "bad" : "good"}">${incomplete ? `${incomplete} image(s) need labels` : "all complete"}</span>
       </article>
       <article class="stat-card">
         <span class="stat-card-label">Detector images</span>
@@ -296,8 +295,8 @@ function renderStats(stats) {
         <div class="bar"><div class="bar-fill" style="width: ${labelPct}%"></div></div>
       </article>
       <article class="stat-card">
-        <span class="stat-card-label">Complete ears</span>
-        <span class="stat-card-value">${complete}<em> / ${stats.ears}</em></span>
+        <span class="stat-card-label">Labeled images</span>
+        <span class="stat-card-value">${complete}<em> / ${stats.detector_images}</em></span>
         <div class="bar"><div class="bar-fill" style="width: ${completePct}%"></div></div>
       </article>
     </div>
@@ -330,7 +329,7 @@ function renderEars(ears) {
   }
   earsBody.innerHTML = visibleEars
     .map((e) => {
-      const annotate = [1, 2, 3, 4]
+      const annotate = e.views
         .map((n) => annotateCell(e, n))
         .join("");
       const earStatus = e.status || "unassigned";
@@ -385,7 +384,7 @@ function renderEars(ears) {
 function annotateCell(e, n) {
   const hasImage = e.views.includes(n);
   const hasLabel = e.labels.includes(n);
-  const angle = `v${n} · ${VIEW_ANGLES[n - 1]}`;
+  const angle = e.views.length === 1 ? "Image" : `Image ${n}`;
   let body;
   if (!hasImage) {
     body = '<span class="badge none">no image</span>';
@@ -724,12 +723,12 @@ function renderAnnotatorClasses() {
 }
 
 function renderAnnotatorViews() {
-  annotatorViews.innerHTML = [1, 2, 3, 4]
+  annotatorViews.innerHTML = annotatorState.views
     .map((view) => {
       const missing = !annotatorState.views.includes(view);
       return `
       <button type="button" class="annotator-view-tab ${view === annotatorState.view ? "selected" : ""} ${missing ? "missing" : ""}" data-view="${view}" ${missing || annotatorState.saving ? "disabled" : ""}>
-        <span>v${view}</span><small>${VIEW_ANGLES[view - 1]}</small>
+        <span>Image ${view}</span>
       </button>`;
     })
     .join("");
@@ -1158,7 +1157,7 @@ async function openPreview(earId, view) {
 
 async function renderPreview() {
   const { ear, view, views } = pvState;
-  pvTitle.textContent = `${ear} · v${view} · ${VIEW_ANGLES[view - 1]}`;
+  pvTitle.textContent = `${ear} · image ${view}`;
   pvCounter.textContent = `view ${view} of ${views.length}`;
   pvLegend.innerHTML = "";
   const hasView = views.includes(view);
@@ -1279,48 +1278,17 @@ nextEarBtn.addEventListener("click", () => {
   earIdInput.value = `ear${String(next).padStart(3, "0")}`;
 });
 
-function inspectBulkFiles(files) {
-  const groups = new Map();
-  const invalid = [];
-  const pattern = /^ear(\d{3})_v([1-4])\.(heic|heif|jpg|jpeg|png)$/i;
-  files.forEach((file) => {
-    const match = file.name.match(pattern);
-    if (!match) {
-      invalid.push(file.name);
-      return;
-    }
-    const sourceEar = `ear${match[1]}`.toLowerCase();
-    const view = Number(match[2]);
-    const views = groups.get(sourceEar) || new Map();
-    if (views.has(view)) {
-      invalid.push(`${file.name} (duplicate view)`);
-    } else {
-      views.set(view, file);
-    }
-    groups.set(sourceEar, views);
-  });
-  const incomplete = [...groups.entries()]
-    .map(([sourceEar, views]) => ({ sourceEar, missing: [1, 2, 3, 4].filter((v) => !views.has(v)) }))
-    .filter((entry) => entry.missing.length);
-  return { groups, invalid, incomplete };
-}
-
 function updateBulkSummary() {
   const files = [...(bulkImages.files || [])];
-  const result = inspectBulkFiles(files);
+  const invalid = files.filter((file) => !/\.(heic|heif|jpg|jpeg|png)$/i.test(file.name));
   if (!files.length) {
     bulkSummary.textContent = "No bulk files selected.";
-  } else if (result.invalid.length) {
-    bulkSummary.textContent = `Fix ${result.invalid.length} invalid or duplicate filename${result.invalid.length === 1 ? "" : "s"}: ${result.invalid.join(", ")}`;
-  } else if (result.incomplete.length) {
-    const details = result.incomplete
-      .map((entry) => `${entry.sourceEar} missing v${entry.missing.join(", v")}`)
-      .join("; ");
-    bulkSummary.textContent = `Incomplete groups: ${details}`;
+  } else if (invalid.length) {
+    bulkSummary.textContent = `Unsupported files: ${invalid.map((file) => file.name).join(", ")}`;
   } else {
-    bulkSummary.textContent = `${result.groups.size} ear group${result.groups.size === 1 ? "" : "s"} · ${files.length} view${files.length === 1 ? "" : "s"} ready to import`;
+    bulkSummary.textContent = `${files.length} image${files.length === 1 ? "" : "s"} ready to import`;
   }
-  bulkImportBtn.disabled = !files.length || result.invalid.length > 0 || result.incomplete.length > 0;
+  bulkImportBtn.disabled = !files.length || invalid.length > 0;
 }
 
 bulkImages.addEventListener("change", updateBulkSummary);
@@ -1334,11 +1302,11 @@ bulkForm.addEventListener("submit", async (event) => {
   form.append("variety", bulkVariety.value);
   [...bulkImages.files].forEach((file) => form.append("images", file));
   bulkImportBtn.disabled = true;
-  bulkStatus.textContent = "Importing ears…";
+  bulkStatus.textContent = "Importing images…";
   try {
-    const res = await apiFetch("/dataset/bulk-ears", { method: "POST", body: form });
+    const res = await apiFetch("/dataset/bulk-images", { method: "POST", body: form });
     const data = await expectOk(res);
-    bulkStatus.textContent = `Imported ${data.ears_imported} ears · ${data.views_imported} view(s).`;
+    bulkStatus.textContent = `Imported ${data.images_imported} image(s).`;
     bulkForm.reset();
     updateBulkSummary();
     await loadAll();
@@ -1393,7 +1361,7 @@ earForm.addEventListener("submit", async (e) => {
   try {
     const res = await apiFetch("/dataset/ears", { method: "POST", body: form });
     const data = await expectOk(res);
-    importStatus.textContent = `Imported ${data.ear_id} · ${data.views_added} view(s), ${data.labels_added} label(s).`;
+    importStatus.textContent = `Imported ${data.ear_id} · ${data.labels_added} label(s).`;
     earForm.reset();
     earIdInput.value = "auto";
     document.querySelectorAll(".slot-status").forEach((s) => (s.textContent = ""));

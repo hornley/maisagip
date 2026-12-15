@@ -1,4 +1,6 @@
 import argparse
+import csv
+import hashlib
 import os
 import random
 import re
@@ -11,6 +13,7 @@ from backend.app import config
 RATIOS = {"train": 0.8, "val": 0.1, "test": 0.1}
 
 _EAR_SUFFIX = re.compile(r"_v\d+$")
+_EXTRACTED_FRAME = re.compile(r"^(.+)_\d{6}$")
 _SPLITS = ("train", "val", "test")
 COLAB_FIXED_DETECTOR_SPLITS = {
     "ear001": "val",
@@ -46,10 +49,48 @@ def ear_id(path: Path):
     return _EAR_SUFFIX.sub("", path.stem)
 
 
-def group_by_ear(files):
+def source_groups(originals_root, ears):
+    originals_root = Path(originals_root)
+    groups = {}
+    mapping_path = originals_root.parent / "source_groups.csv"
+    if mapping_path.is_symlink():
+        raise ValueError(f"Source group file must not be a symlink: {mapping_path}")
+    if mapping_path.exists():
+        with mapping_path.open(encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            if not reader.fieldnames or not {"ear_id", "source_group"}.issubset(reader.fieldnames):
+                raise ValueError(f"{mapping_path} must contain ear_id and source_group columns")
+            for row in reader:
+                ear = (row.get("ear_id") or "").strip().lower()
+                group = (row.get("source_group") or "").strip()
+                if not ear or not group or ear in groups:
+                    raise ValueError(f"Invalid or duplicate source group in {mapping_path}")
+                groups[ear] = f"source:{group.casefold()}"
+    for ear in ears:
+        if ear in groups:
+            continue
+        directory = originals_root / ear
+        if directory.is_symlink():
+            raise ValueError(f"Source archive must not be a symlink: {directory}")
+        if not directory.is_dir():
+            continue
+        matches = {
+            match.group(1).casefold()
+            for path in directory.iterdir()
+            if not path.is_symlink() and path.is_file() and (match := _EXTRACTED_FRAME.fullmatch(path.stem))
+        }
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous source videos for {ear}; specify source_groups.csv")
+        if matches:
+            groups[ear] = f"source:{next(iter(matches))}"
+    return {ear: groups.get(ear, f"ear:{ear}") for ear in ears}
+
+
+def group_by_ear(files, source_map=None):
     groups = {}
     for f in files:
-        groups.setdefault(ear_id(f), []).append(f)
+        ear = ear_id(f)
+        groups.setdefault((source_map or {}).get(ear, f"ear:{ear}"), []).append(f)
     return list(groups.values())
 
 
@@ -62,6 +103,21 @@ def _split_groups(groups, seed):
     t1 = int(n * RATIOS["train"])
     t2 = int(n * (RATIOS["train"] + RATIOS["val"]))
     return {"train": groups[:t1], "val": groups[t1:t2], "test": groups[t2:]}
+
+
+def _split_source_groups(files, seed, source_map):
+    grouped = group_by_ear(files, source_map)
+    ordinary = [group for group in grouped if source_map[ear_id(group[0])].startswith("ear:")]
+    splits = _split_groups(ordinary, seed)
+    for group in grouped:
+        key = source_map[ear_id(group[0])]
+        if key.startswith("ear:"):
+            continue
+        digest = hashlib.sha256(f"{seed}:{key}".encode()).digest()
+        value = int.from_bytes(digest[:8], "big") / 2**64
+        split = "train" if value < RATIOS["train"] else "val" if value < 0.9 else "test"
+        splits[split].append(group)
+    return splits
 
 
 def _preflight_out_root(out_root):
@@ -165,20 +221,19 @@ def split_classifier(raw_root, out_root, seed):
     counts = {}
     raw_root = Path(raw_root)
     out_root = Path(out_root)
+    files_by_variety = {
+        directory: sorted(path for path in directory.iterdir() if path.suffix.lower() in {".jpg", ".jpeg", ".png"})
+        for directory in sorted(raw_root.iterdir()) if directory.is_dir()
+    }
+    ears = {ear_id(path) for files in files_by_variety.values() for path in files}
+    source_map = source_groups(raw_root.parent / "originals", ears)
     _clear_split_dirs(
         out_root, *(Path("classifier") / split for split in _SPLITS)
     )
-    for variety_dir in sorted(raw_root.iterdir()):
-        if not variety_dir.is_dir():
-            continue
-        files = sorted(
-            p
-            for p in variety_dir.iterdir()
-            if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
-        )
+    for variety_dir, files in files_by_variety.items():
         if not files:
             continue
-        splits = _split_groups(group_by_ear(files), seed)
+        splits = _split_source_groups(files, seed, source_map)
         per_split = {}
         for split, groups in splits.items():
             dest = out_root / "classifier" / split / variety_dir.name
@@ -195,19 +250,20 @@ def split_classifier(raw_root, out_root, seed):
 
 def split_detector(raw_images, raw_labels, out_root, seed):
     out_root = Path(out_root)
-    _clear_split_dirs(
-        out_root,
-        *(Path("images") / split for split in _SPLITS),
-        *(Path("labels") / split for split in _SPLITS),
-    )
     imgs = sorted(
         p
         for p in Path(raw_images).iterdir()
         if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
     )
+    source_map = source_groups(Path(raw_images).parent.parent / "originals", {ear_id(path) for path in imgs})
+    splits = _split_source_groups(imgs, seed, source_map)
+    _clear_split_dirs(
+        out_root,
+        *(Path("images") / split for split in _SPLITS),
+        *(Path("labels") / split for split in _SPLITS),
+    )
     if not imgs:
         return {}
-    splits = _split_groups(group_by_ear(imgs), seed)
     counts = {}
     for split, groups in splits.items():
         img_out = out_root / "images" / split
@@ -236,11 +292,6 @@ def split_detector_fixed(raw_images, raw_labels, out_root, seed=42):
     cloud-training bundle.
     """
     out_root = Path(out_root)
-    _clear_split_dirs(
-        out_root,
-        *(Path("images") / split for split in _SPLITS),
-        *(Path("labels") / split for split in _SPLITS),
-    )
     images = sorted(
         path
         for path in Path(raw_images).iterdir()
@@ -252,6 +303,11 @@ def split_detector_fixed(raw_images, raw_labels, out_root, seed=42):
     groups = {}
     for image in images:
         groups.setdefault(ear_id(image), []).append(image)
+
+    source_map = source_groups(Path(raw_images).parent.parent / "originals", set(groups))
+    source_members = {}
+    for ear, source in source_map.items():
+        source_members.setdefault(source, []).append(ear)
 
     missing_fixed = sorted(set(COLAB_FIXED_DETECTOR_SPLITS) - set(groups))
     if missing_fixed:
@@ -275,14 +331,16 @@ def split_detector_fixed(raw_images, raw_labels, out_root, seed=42):
         )
 
     assignments = dict(COLAB_FIXED_DETECTOR_SPLITS)
-    remaining_groups = [
-        groups[ear]
-        for ear in sorted(groups)
-        if ear not in COLAB_FIXED_DETECTOR_SPLITS
-    ]
-    for split, split_groups in _split_groups(remaining_groups, seed).items():
+    for source, ears in source_members.items():
+        fixed_splits = {assignments[ear] for ear in ears if ear in assignments}
+        if len(fixed_splits) > 1:
+            raise ValueError(f"Source group {source} conflicts with fixed split assignments")
+        if fixed_splits:
+            assignments.update({ear: next(iter(fixed_splits)) for ear in ears})
+    remaining_images = [image for image in images if ear_id(image) not in assignments]
+    for split, split_groups in _split_source_groups(remaining_images, seed, source_map).items():
         for group in split_groups:
-            assignments[ear_id(group[0])] = split
+            assignments.update({ear_id(image): split for image in group})
 
     missing_assignments = sorted(set(groups) - set(assignments))
     if missing_assignments:
@@ -291,6 +349,11 @@ def split_detector_fixed(raw_images, raw_labels, out_root, seed=42):
             "Fixed detector split could not assign source ears: " f"{missing_text}"
         )
 
+    _clear_split_dirs(
+        out_root,
+        *(Path("images") / split for split in _SPLITS),
+        *(Path("labels") / split for split in _SPLITS),
+    )
     counts = {split: 0 for split in _SPLITS}
     for split in _SPLITS:
         (out_root / "images" / split).mkdir(parents=True, exist_ok=True)
