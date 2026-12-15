@@ -20,14 +20,19 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
     fun inspect(files: List<File>, confidenceThreshold: Float): List<EarFinding> {
         require(files.isNotEmpty()) { "Select at least one photo." }
         require(confidenceThreshold in 0.50f..0.80f) { "Confidence must be between 0.50 and 0.80." }
-        return if (files.size == 1) inspectSegmentedPhoto(files.single(), confidenceThreshold)
-        else inspectViews(files, confidenceThreshold)
+        return try {
+            if (files.size == 1) inspectSegmentedPhoto(files.single(), confidenceThreshold)
+            else inspectViews(files, confidenceThreshold)
+        } finally {
+            models.close()
+        }
     }
 
     private fun inspectSegmentedPhoto(file: File, confidenceThreshold: Float): List<EarFinding> {
         val image = ImagePreprocessor.decode(file)
         val prepared = ImagePreprocessor.letterbox(image)
         val outputs = models.run(ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
+        models.release(ModelTask.SEGMENTER)
         require(outputs.size >= 2) { "The ear segmentation model returned incomplete outputs." }
         val ears = YoloPostprocessor.segments(
             output = outputs[0],
@@ -35,18 +40,19 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
             input = prepared,
             classNames = models.classNames(ModelTask.SEGMENTER),
         )
-        if (ears.isEmpty()) throw NoEarsFoundException()
 
         return ears.mapIndexedNotNull { index, ear ->
-            val crop = ImagePreprocessor.maskedCrop(image, ear.mask)?.first ?: return@mapIndexedNotNull null
-            val view = analyzeView(crop, confidenceThreshold)
+            val (crop, bounds) = ImagePreprocessor.maskedCrop(image, ear.mask) ?: return@mapIndexedNotNull null
+            val analyzed = analyzeView(crop, confidenceThreshold)
+            val originalTraits = TraitEstimator.estimate(image, listOf(Detection("corn_ear", ear.confidence, bounds)))
+            val view = analyzed.copy(traits = analyzed.traits.copy(earSize = originalTraits.earSize, earSizeFraction = originalTraits.earSizeFraction))
             val merged = ViewMerger.merge(listOf(view), confidenceThreshold)
             val result = buildFinding(merged, confidenceThreshold, viewCount = 1)
             result.copy(
-                previewFileName = "ear-%03d.jpg".format(index + 1),
+                previewFileName = "ear-%03d.jpg".format(java.util.Locale.ROOT, index + 1),
                 previewJpeg = view.previewJpeg,
             )
-        }.ifEmpty { throw NoEarsFoundException() }
+        }.toList().ifEmpty { throw NoEarsFoundException() }
     }
 
     private fun inspectViews(files: List<File>, confidenceThreshold: Float): List<EarFinding> {
@@ -78,8 +84,8 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
             classNames = models.classNames(ModelTask.DETECTOR),
             confidenceThreshold = confidenceThreshold,
         )
-        if (detections.isEmpty()) {
-            detections = listOf(Detection("corn_ear", 0.8f, Box(0f, 0f, image.width.toFloat(), image.height.toFloat())))
+        if (detections.none { it.className == "corn_ear" }) {
+            detections = detections + listOf(Detection("corn_ear", 0.8f, Box(0f, 0f, image.width.toFloat(), image.height.toFloat())))
         }
         return AnalyzedView(
             classPrediction,
@@ -94,6 +100,7 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
         val output = models.run(ModelTask.CLASSIFIER, input, longArrayOf(1, 3, 448, 448)).values.firstOrNull()
             ?: error("The variety classifier returned no output.")
         require(output.values.size == 2) { "The variety classifier must return two logits." }
+        require(output.values.all { it.isFinite() }) { "The classifier returned invalid scores." }
         val maxLogit = output.values.maxOrNull() ?: error("The variety classifier returned no logits.")
         val probabilities = output.values.map { exp(it - maxLogit) }
         val total = probabilities.sum()

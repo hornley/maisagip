@@ -42,7 +42,8 @@ fun InspectionScreen(
         }
         is InspectionUiState.Failed -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(state.message, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-            Button(onClick = onChangePhotos) { Text("Change photos") }
+            Button(onClick = onRetry) { Text("Try again") }
+            OutlinedButton(onClick = onChangePhotos) { Text("Change photos") }
             OutlinedButton(onClick = onReturnHome) { Text("Back to harvest") }
         }
         is InspectionUiState.NeedsReview -> VarietyReview(state.predictions, state.message, onChangePhotos, onReturnHome)

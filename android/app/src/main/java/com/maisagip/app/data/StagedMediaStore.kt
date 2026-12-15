@@ -2,6 +2,7 @@ package com.maisagip.app.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import java.io.File
 import java.util.UUID
 
@@ -10,6 +11,7 @@ class StagedMediaStore(context: Context) {
     private val stagingRoot = File(appContext.filesDir, "staging")
     private val preferences = appContext.getSharedPreferences("staged_media", Context.MODE_PRIVATE)
 
+    @Synchronized
     fun currentFiles(): List<File> {
         val id = preferences.getString(KEY_ID, null) ?: return emptyList()
         return File(stagingRoot, id).listFiles()
@@ -18,9 +20,10 @@ class StagedMediaStore(context: Context) {
             .orEmpty()
     }
 
+    @Synchronized
     fun replaceFromUris(uris: List<Uri>): List<File> {
-        require(uris.isNotEmpty()) { "Choose at least one photo." }
-        clear()
+        require(uris.size in 1..12) { "Choose at least one photo." }
+        val previousId = preferences.getString(KEY_ID, null)
         val id = UUID.randomUUID().toString()
         val directory = File(stagingRoot, id)
         check(directory.mkdirs()) { "Could not prepare private photo storage." }
@@ -32,14 +35,13 @@ class StagedMediaStore(context: Context) {
                     "image/heif" -> "heif"
                     else -> "jpg"
                 }
-                val destination = File(directory, "%03d.%s".format(index + 1, extension))
+                val destination = File(directory, "%03d.%s".format(java.util.Locale.ROOT, index + 1, extension))
                 val input = appContext.contentResolver.openInputStream(uri)
                     ?: error("Could not read the selected photo.")
                 input.use { source -> destination.outputStream().use { output -> source.copyTo(output) } }
             }
-            check(preferences.edit().putString(KEY_ID, id).commit()) {
-                "Could not save the selected photos."
-            }
+            preferences.edit(commit = true) { putString(KEY_ID, id) }
+            previousId?.let { File(stagingRoot, it).deleteRecursively() }
             return currentFiles()
         } catch (error: Exception) {
             directory.deleteRecursively()
@@ -47,41 +49,35 @@ class StagedMediaStore(context: Context) {
         }
     }
 
+    @Synchronized
     fun createCameraOutput(): File {
+        require(currentFiles().size < 12) { "Remove a photo before adding more than 12 views." }
         val directory = currentDirectory(createIfMissing = true)
-        return File(directory, "%03d.jpg".format((directory.listFiles()?.size ?: 0) + 1))
+        return File(directory, "${UUID.randomUUID()}.jpg")
     }
 
+    @Synchronized
     fun addCameraOutput(file: File) {
         val directory = currentDirectory(createIfMissing = true)
         if (file.parentFile != directory) {
-            val target = File(directory, "%03d.jpg".format((directory.listFiles()?.size ?: 0) + 1))
-            file.copyTo(target, overwrite = true)
+            val target = File(directory, "${UUID.randomUUID()}.jpg")
+            file.copyTo(target, overwrite = false)
             file.delete()
         }
-        preferences.edit().putString(KEY_ID, directory.name).commit()
+        preferences.edit { putString(KEY_ID, directory.name) }
     }
 
+    @Synchronized
     fun remove(file: File) {
         file.delete()
         if (currentFiles().isEmpty()) clear()
     }
 
-    fun moveTo(directory: File): List<File> {
-        val sources = currentFiles()
-        check(sources.isNotEmpty()) { "Select at least one photo." }
-        check(directory.mkdirs() || directory.isDirectory) { "Could not prepare harvest photo storage." }
-        return sources.map { source ->
-            val target = File(directory, source.name)
-            source.copyTo(target, overwrite = false)
-            target
-        }
-    }
-
+    @Synchronized
     fun clear() {
         val id = preferences.getString(KEY_ID, null)
         if (id != null) File(stagingRoot, id).deleteRecursively()
-        preferences.edit().clear().commit()
+        preferences.edit { clear() }
     }
 
     private fun currentDirectory(createIfMissing: Boolean): File {
@@ -92,9 +88,7 @@ class StagedMediaStore(context: Context) {
             "Could not prepare private photo storage."
         }
         if (existingId == null && createIfMissing) {
-            check(preferences.edit().putString(KEY_ID, id).commit()) {
-                "Could not save the photo selection."
-            }
+            preferences.edit(commit = true) { putString(KEY_ID, id) }
         }
         return directory
     }

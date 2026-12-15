@@ -6,9 +6,12 @@ import com.maisagip.app.inference.EarFinding
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class HarvestRepository(context: Context, private val database: HarvestDatabase) {
     private val appContext = context.applicationContext
+    private val mutationMutex = Mutex()
     private val dao = database.harvestDao()
     private val harvestRoot = File(appContext.filesDir, "harvests")
     val activeHarvest: Flow<HarvestEntity?> = dao.observeActiveHarvest()
@@ -16,23 +19,28 @@ class HarvestRepository(context: Context, private val database: HarvestDatabase)
 
     fun results(harvestId: String): Flow<List<EarResultEntity>> = dao.observeEarResults(harvestId)
 
-    suspend fun ensureActiveHarvest(): HarvestEntity {
+    suspend fun ensureActiveHarvest(): HarvestEntity = mutationMutex.withLock { ensureActiveHarvestLocked() }
+
+    private suspend fun ensureActiveHarvestLocked(): HarvestEntity {
         dao.getActiveHarvest()?.let { return it }
         val harvest = HarvestEntity(UUID.randomUUID().toString(), System.currentTimeMillis())
         dao.insertHarvest(harvest)
         return harvest
     }
 
-    suspend fun saveInspection(findings: List<EarFinding>, stagedFiles: List<File>): List<EarResultEntity> {
+    suspend fun saveInspection(findings: List<EarFinding>, stagedFiles: List<File>): List<EarResultEntity> = mutationMutex.withLock {
         require(findings.isNotEmpty()) { "Inspection did not find a usable ear." }
         require(stagedFiles.isNotEmpty()) { "Select at least one photo." }
-        val harvest = dao.getActiveHarvest() ?: ensureActiveHarvest()
-        val inspectionId = UUID.randomUUID().toString()
+        val harvest = dao.getActiveHarvest() ?: ensureActiveHarvestLocked()
+        val sourceDirectory = stagedFiles.first().parentFile ?: error("Photo storage is missing.")
+        require(stagedFiles.all { it.parentFile == sourceDirectory }) { "Photos belong to different selections." }
+        val inspectionId = UUID.fromString(sourceDirectory.name).toString()
         val directory = File(harvestRoot, "${harvest.id}/$inspectionId")
+        val existing = dao.getEarResults(harvest.id).filter { File(it.imageDirectory).canonicalFile == directory.canonicalFile }
+        if (existing.isNotEmpty()) return@withLock existing
         check(directory.mkdirs() || directory.isDirectory) { "Could not prepare harvest photo storage." }
 
         try {
-            stagedFiles.forEach { source -> source.copyTo(File(directory, source.name), overwrite = false) }
             findings.forEach { finding ->
                 val preview = finding.previewJpeg ?: error("Inspection preview is missing.")
                 File(directory, finding.previewFileName).writeBytes(preview)
@@ -55,7 +63,7 @@ class HarvestRepository(context: Context, private val database: HarvestDatabase)
                 check(current?.id == harvest.id) { "The active harvest changed during inspection." }
                 dao.insertEarResults(rows)
                 val allResults = dao.getEarResults(harvest.id)
-                dao.updateHarvest(harvest.copy(
+                dao.updateHarvest(current.copy(
                     earCount = allResults.size,
                     extraCount = allResults.count { it.grade == "ExtraClass" },
                     classICount = allResults.count { it.grade == "ClassI" },
@@ -63,16 +71,16 @@ class HarvestRepository(context: Context, private val database: HarvestDatabase)
                     rejectCount = allResults.count { it.grade == "Reject" },
                 ))
             }
-            return rows
+            rows
         } catch (error: Exception) {
             directory.deleteRecursively()
             throw error
         }
     }
 
-    suspend fun rolloverAndStartNext(): HarvestEntity {
+    suspend fun rolloverAndStartNext(): HarvestEntity = mutationMutex.withLock {
         val old = dao.getActiveHarvest()
-        if (old == null) return ensureActiveHarvest()
+        if (old == null) return@withLock ensureActiveHarvestLocked()
 
         val next = HarvestEntity(UUID.randomUUID().toString(), System.currentTimeMillis())
         database.withTransaction {
@@ -91,17 +99,19 @@ class HarvestRepository(context: Context, private val database: HarvestDatabase)
         }
 
         File(harvestRoot, old.id).deleteRecursively()
-        cleanupArchivedImages()
-        return next
+        cleanupArchivedImagesLocked()
+        next
     }
 
-    suspend fun cleanupArchivedImages() {
-        val referenced = dao.getReferencedImageDirectories().map { File(it) }.toSet()
+    suspend fun cleanupArchivedImages() = mutationMutex.withLock { cleanupArchivedImagesLocked() }
+
+    private suspend fun cleanupArchivedImagesLocked() {
+        val referenced = dao.getReferencedImageDirectories().map { File(it).canonicalFile }.toSet()
         val archivedIds = dao.getArchivedHarvests().map { it.id }.toSet()
         harvestRoot.listFiles()?.forEach { harvestDirectory ->
             if (harvestDirectory.name in archivedIds) harvestDirectory.deleteRecursively()
             else harvestDirectory.listFiles()?.forEach { inspectionDirectory ->
-                if (inspectionDirectory !in referenced) inspectionDirectory.deleteRecursively()
+                if (inspectionDirectory.canonicalFile !in referenced) inspectionDirectory.deleteRecursively()
             }
         }
     }

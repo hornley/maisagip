@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +96,7 @@ private fun GradeCount(label: String, count: Int, modifier: Modifier = Modifier)
 
 @Composable
 fun EarResultRow(result: EarResultEntity, onOpen: () -> Unit) {
-    val finding = runCatching { com.maisagip.app.inference.EarFinding.fromJson(result.detailJson) }.getOrNull()
+    val finding = remember(result.detailJson) { runCatching { com.maisagip.app.inference.EarFinding.fromJson(result.detailJson) }.getOrNull() }
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),

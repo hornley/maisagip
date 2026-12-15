@@ -43,6 +43,7 @@ interface HarvestDao {
     @Query("DELETE FROM ear_results WHERE harvestId = :harvestId")
     suspend fun deleteEarResults(harvestId: String)
 
+    @Transaction
     suspend fun archiveHarvest(harvest: HarvestEntity, nextHarvest: HarvestEntity) {
         updateHarvest(harvest)
         deleteEarResults(harvest.id)

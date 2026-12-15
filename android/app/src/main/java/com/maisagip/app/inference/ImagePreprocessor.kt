@@ -1,8 +1,11 @@
 package com.maisagip.app.inference
 
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorSpace
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -32,8 +35,11 @@ data class RgbImage(val width: Int, val height: Int, val pixels: ByteArray) {
     }
 
     companion object {
-        fun decode(file: File): RgbImage {
-            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+        fun decode(file: File, maxDimension: Int = 1920): RgbImage {
+            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                val scale = min(1f, maxDimension.toFloat() / max(info.size.width, info.size.height))
+                decoder.setTargetSize((info.size.width * scale).roundToInt().coerceAtLeast(1), (info.size.height * scale).roundToInt().coerceAtLeast(1))
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.isMutableRequired = false
             }
@@ -75,8 +81,8 @@ object ImagePreprocessor {
         val left = (size - resizedWidth) / 2
         val top = (size - resizedHeight) / 2
         val source = image.bitmap()
-        val resized = Bitmap.createScaledBitmap(source, resizedWidth, resizedHeight, true)
-        val canvasBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val resized = source.scale(resizedWidth, resizedHeight)
+        val canvasBitmap = createBitmap(size, size)
         val canvas = Canvas(canvasBitmap)
         canvas.drawColor(Color.rgb(padding, padding, padding))
         canvas.drawBitmap(resized, null, Rect(left, top, left + resizedWidth, top + resizedHeight), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -88,18 +94,16 @@ object ImagePreprocessor {
     }
 
     fun classifierInput(image: RgbImage, target: Int = 448): FloatArray {
-        val resize = (target * 1.1f).roundToInt()
+        val resize = (target * 1.1f).toInt()
         val scale = resize.toFloat() / min(image.width, image.height)
-        val width = (image.width * scale).roundToInt().coerceAtLeast(target)
-        val height = (image.height * scale).roundToInt().coerceAtLeast(target)
         val source = image.bitmap()
-        val resized = Bitmap.createScaledBitmap(source, width, height, true)
-        val crop = Bitmap.createBitmap(
-            resized,
-            (width - target) / 2,
-            (height - target) / 2,
-            target,
-            target,
+        val crop = createBitmap(target, target)
+        Canvas(crop).drawBitmap(
+            source,
+            null,
+            RectF((target - image.width * scale) / 2f, (target - image.height * scale) / 2f,
+                (target + image.width * scale) / 2f, (target + image.height * scale) / 2f),
+            Paint(Paint.FILTER_BITMAP_FLAG),
         )
         val pixels = IntArray(target * target)
         crop.getPixels(pixels, 0, target, 0, 0, target, target)
@@ -111,7 +115,6 @@ object ImagePreprocessor {
             chw[2 * channelSize + index] = (Color.blue(color) / 255f - 0.406f) / 0.225f
         }
         source.recycle()
-        if (resized !== source) resized.recycle()
         crop.recycle()
         return chw
     }
@@ -158,8 +161,9 @@ object ImagePreprocessor {
         val scale = min(1f, 1280f / max(image.width, image.height))
         val width = (image.width * scale).roundToInt().coerceAtLeast(1)
         val height = (image.height * scale).roundToInt().coerceAtLeast(1)
-        val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source, width, height, true) else source
+        val bitmap = createBitmap(width, height)
         val canvas = Canvas(bitmap)
+        canvas.drawBitmap(source, null, Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(180, 83, 9)
             style = Paint.Style.STROKE

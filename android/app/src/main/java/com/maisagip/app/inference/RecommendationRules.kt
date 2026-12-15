@@ -16,9 +16,9 @@ class RecommendationRules {
     )
 
     fun build(grade: String, defects: List<MergedDefect>): List<RecommendationOption> {
-        val safetyDefectPresent = defects.any { it.className == "decay" }
+        val safetyDefectPresent = defects.any { it.className in setOf("decay", "insect_damage") }
         var channels = eligible[grade].orEmpty()
-        if (safetyDefectPresent && grade != "Reject") channels = channels.filter { it == "local_market" }
+        if (safetyDefectPresent) channels = listOf("poultry_feed")
         return channels.mapNotNull { channel ->
             val label = labels[channel] ?: return@mapNotNull null
             RecommendationOption(label)

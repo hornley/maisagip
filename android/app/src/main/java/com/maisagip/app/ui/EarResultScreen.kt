@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,7 +25,11 @@ import java.util.Locale
 
 @Composable
 fun EarResultScreen(result: EarResultEntity, onInspectMore: () -> Unit) {
-    val finding = EarFinding.fromJson(result.detailJson)
+    val finding = remember(result.detailJson) { runCatching { EarFinding.fromJson(result.detailJson) }.getOrNull() }
+    if (finding == null) {
+        Text("This result could not be read. Inspect the ear again.", modifier = Modifier.padding(20.dp))
+        return
+    }
     val preview = File(result.imageDirectory, finding.previewFileName)
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),

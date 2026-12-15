@@ -6,6 +6,9 @@ import com.maisagip.app.data.HarvestRepository
 import com.maisagip.app.data.StagedMediaStore
 import com.maisagip.app.inference.InspectionPipeline
 import com.maisagip.app.inference.OnnxModels
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +27,9 @@ class MaisagipApplication : Application() {
         InspectionPipeline(this, onnxModels)
     }
 
+    private val _maintenanceError = MutableStateFlow<String?>(null)
+    val maintenanceError = _maintenanceError.asStateFlow()
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -31,6 +37,14 @@ class MaisagipApplication : Application() {
         database = HarvestDatabase.get(this)
         harvestRepository = HarvestRepository(this, database)
         stagedMediaStore = StagedMediaStore(this)
-        applicationScope.launch { harvestRepository.cleanupArchivedImages() }
+        applicationScope.launch {
+            try {
+                harvestRepository.cleanupArchivedImages()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _maintenanceError.value = "Old inspection photos could not be cleaned up. Restart the app to try again."
+            }
+        }
     }
 }

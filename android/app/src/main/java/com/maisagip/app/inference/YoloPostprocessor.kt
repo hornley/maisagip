@@ -36,14 +36,14 @@ object YoloPostprocessor {
         classNames: List<String>,
         confidenceThreshold: Float = 0.25f,
         iouThreshold: Float = 0.70f,
-    ): List<SegmentedEar> {
+    ): Sequence<SegmentedEar> {
         val candidates = candidates(output, input, classNames, confidenceThreshold)
             .filter { it.classIndex == 0 }
             .let { nonMaximumSuppression(it, iouThreshold) }
             .take(300)
-        if (candidates.isEmpty()) return emptyList()
+        if (candidates.isEmpty()) return emptySequence()
         val prototype = prototypeLayout(prototypeOutput)
-        return candidates.mapNotNull { candidate ->
+        return candidates.asSequence().mapNotNull { candidate ->
             val mask = decodeMask(candidate, prototype, input)
             if (mask.any { it }) SegmentedEar(mask, round4(candidate.confidence), candidate.box) else null
         }
@@ -79,11 +79,12 @@ object YoloPostprocessor {
                     classIndex = index
                 }
             }
-            if (classIndex < 0 || score <= threshold || !score.isFinite()) continue
+            if (classIndex < 0 || score < threshold || !score.isFinite()) continue
             val centerX = value(0, anchor)
             val centerY = value(1, anchor)
             val width = value(2, anchor)
             val height = value(3, anchor)
+            if (!centerX.isFinite() || !centerY.isFinite() || !width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) continue
             val modelBox = Box(centerX - width / 2, centerY - height / 2, centerX + width / 2, centerY + height / 2)
             val originalBox = Box(
                 ((modelBox.x0 - input.padLeft) / input.scale).coerceIn(0f, input.width.toFloat()),
@@ -159,7 +160,7 @@ object YoloPostprocessor {
     private fun nonMaximumSuppression(candidates: List<Candidate>, threshold: Float): List<Candidate> {
         val kept = ArrayList<Candidate>()
         candidates.sortedByDescending { it.confidence }.forEach { candidate ->
-            if (kept.none { it.classIndex == candidate.classIndex && intersectionOverUnion(it.modelBox, candidate.modelBox) > threshold }) {
+            if (kept.none { canonicalClass(it.rawClass) == canonicalClass(candidate.rawClass) && intersectionOverUnion(it.modelBox, candidate.modelBox) > threshold }) {
                 kept += candidate
             }
         }

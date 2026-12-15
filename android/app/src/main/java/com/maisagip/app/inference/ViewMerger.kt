@@ -46,9 +46,7 @@ object TraitEstimator {
 
     fun estimate(image: RgbImage, detections: List<Detection>): TraitSummary {
         val cornBoxes = detections.filter { it.className == "corn_ear" }
-        val candidateBoxes = detections.filter { it.box.area >= MIN_EAR_BOX_AREA }
         val ear = cornBoxes.maxByOrNull { it.box.area }?.box
-            ?: candidateBoxes.maxByOrNull { it.box.area }?.box
             ?: Box(0f, 0f, image.width.toFloat(), image.height.toFloat())
         val length = max(ear.x1 - ear.x0, ear.y1 - ear.y0)
         val rawFraction = length / max(image.width, image.height).toFloat()

@@ -147,7 +147,7 @@ def export_models(weights_dir: Path, output_dir: Path, opset: int = 17) -> Path:
         "input_size": 640,
         "confidence_threshold": config.DEFAULT_CONFIDENCE_THRESHOLD,
         "nms_iou": config.DETECTOR_NMS_IOU,
-        "canonical_class_names": [config.canonical_defect_class(name) for name in detector["class_names"]],
+        "canonical_class_names": [{"mold": "decay", "ear_decay": "decay", "corn-ear": "corn_ear"}.get(name, name) for name in detector["class_names"]],
     })
     manifest = {
         "schema_version": 1,

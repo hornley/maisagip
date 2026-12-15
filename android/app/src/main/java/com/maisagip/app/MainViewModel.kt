@@ -1,6 +1,8 @@
 package com.maisagip.app
 
 import android.app.Application
+import android.net.Uri
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.maisagip.app.data.EarResultEntity
@@ -8,6 +10,7 @@ import com.maisagip.app.data.HarvestEntity
 import com.maisagip.app.inference.InconsistentVarietyException
 import com.maisagip.app.inference.ViewPredictionSummary
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +51,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (harvest == null) flowOf(emptyList()) else app.harvestRepository.results(harvest.id)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _stagedFiles = MutableStateFlow(app.stagedMediaStore.currentFiles())
+    private val _stagedFiles = MutableStateFlow<List<File>>(emptyList())
     val stagedFiles: StateFlow<List<File>> = _stagedFiles.asStateFlow()
 
     private val _inspectionState = MutableStateFlow<InspectionUiState>(InspectionUiState.Idle)
@@ -65,57 +68,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setConfidenceThreshold(value: Float) {
         val safeValue = value.coerceIn(0.50f, 0.80f)
         _confidenceThreshold.value = safeValue
-        preferences.edit().putFloat(KEY_CONFIDENCE, safeValue).apply()
+        preferences.edit { putFloat(KEY_CONFIDENCE, safeValue) }
+    }
+
+    private val _mediaBusy = MutableStateFlow(false)
+    val mediaBusy = _mediaBusy.asStateFlow()
+    private var harvestBusy = false
+
+    init {
+        refreshStagedFiles()
+        viewModelScope.launch {
+            app.maintenanceError.collect { message ->
+                if (message != null) _operationError.value = message
+            }
+        }
+    }
+
+    fun importPhotos(uris: List<Uri>) = mutateMedia {
+        app.stagedMediaStore.replaceFromUris(uris)
+    }
+
+    fun removePhoto(file: File) = mutateMedia {
+        app.stagedMediaStore.remove(file)
+    }
+
+    private fun mutateMedia(operation: () -> Unit) = viewModelScope.launch {
+        if (_mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
+        _mediaBusy.value = true
+        try {
+            _stagedFiles.value = withContext(Dispatchers.IO) {
+                operation()
+                app.stagedMediaStore.currentFiles()
+            }
+            _operationError.value = null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _operationError.value = error.message ?: "The photo selection could not be updated."
+        } finally {
+            _mediaBusy.value = false
+        }
     }
 
     fun startHarvest() = viewModelScope.launch {
+        if (harvestBusy) return@launch
+        harvestBusy = true
         _operationError.value = null
-        runCatching { withContext(Dispatchers.IO) { app.harvestRepository.ensureActiveHarvest() } }
-            .onFailure { _operationError.value = it.message ?: "Could not start a harvest." }
+        try {
+            withContext(Dispatchers.IO) { app.harvestRepository.ensureActiveHarvest() }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _operationError.value = error.message ?: "Could not start a harvest."
+        } finally {
+            harvestBusy = false
+        }
     }
 
     fun rolloverAndStartNext() = viewModelScope.launch {
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
+        harvestBusy = true
         _operationError.value = null
-        runCatching {
-            withContext(Dispatchers.IO) { app.harvestRepository.rolloverAndStartNext() }
-            app.stagedMediaStore.clear()
+        try {
+            withContext(Dispatchers.IO) {
+                app.harvestRepository.rolloverAndStartNext()
+                app.stagedMediaStore.clear()
+            }
             refreshStagedFiles()
-        }.onFailure { _operationError.value = it.message ?: "Could not save the harvest summary." }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _operationError.value = error.message ?: "Could not save the harvest summary."
+        } finally {
+            harvestBusy = false
+        }
     }
 
     fun inspect() = viewModelScope.launch {
-        val files = app.stagedMediaStore.currentFiles()
-        if (files.isEmpty()) {
-            _inspectionState.value = InspectionUiState.Failed("Choose at least one photo.")
-            return@launch
-        }
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
         _inspectionState.value = InspectionUiState.Running
         try {
+            val files = withContext(Dispatchers.IO) { app.stagedMediaStore.currentFiles() }
+            require(files.isNotEmpty()) { "Choose at least one photo." }
             val findings = withContext(Dispatchers.Default) {
                 app.inspectionPipeline.inspect(files, _confidenceThreshold.value)
             }
             val rows = withContext(Dispatchers.IO) {
-                app.harvestRepository.saveInspection(findings, files)
+                val saved = app.harvestRepository.saveInspection(findings, files)
+                app.stagedMediaStore.clear()
+                saved
             }
-            app.stagedMediaStore.clear()
             refreshStagedFiles()
             _inspectionState.value = InspectionUiState.Saved(rows)
         } catch (error: InconsistentVarietyException) {
             _inspectionState.value = InspectionUiState.NeedsReview(error.predictions, error.message.orEmpty())
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             _inspectionState.value = InspectionUiState.Failed(error.message ?: "Inspection could not be completed.")
         }
     }
 
     fun refreshStagedFiles() {
-        _stagedFiles.value = app.stagedMediaStore.currentFiles()
-    }
-
-    fun replaceStagedFiles(files: List<File>) {
-        _stagedFiles.value = files
+        viewModelScope.launch {
+            _stagedFiles.value = withContext(Dispatchers.IO) { app.stagedMediaStore.currentFiles() }
+        }
     }
 
     fun clearInspectionState() {
+        if (_inspectionState.value == InspectionUiState.Running) return
         _inspectionState.value = InspectionUiState.Idle
     }
 

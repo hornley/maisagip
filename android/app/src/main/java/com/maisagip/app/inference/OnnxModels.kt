@@ -1,6 +1,8 @@
 package com.maisagip.app.inference
 
 import android.content.Context
+import ai.onnxruntime.OnnxJavaType
+import ai.onnxruntime.TensorInfo
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -8,6 +10,8 @@ import java.io.File
 import java.nio.FloatBuffer
 import java.security.MessageDigest
 import org.json.JSONObject
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 enum class ModelTask(val manifestKey: String) {
     SEGMENTER("segmenter"),
@@ -28,13 +32,18 @@ private data class ModelSpec(
 class OnnxModels private constructor(
     private val environment: OrtEnvironment,
     private val specs: Map<ModelTask, ModelSpec>,
-    private val sessions: Map<ModelTask, OrtSession>,
+    private val context: Context,
+    private val root: File,
 ) : AutoCloseable {
+    private val sessions = mutableMapOf<ModelTask, OrtSession>()
+    private val verifiedFiles = mutableSetOf<String>()
+
     fun classNames(task: ModelTask): List<String> = specs.getValue(task).classNames
 
+    @Synchronized
     fun run(task: ModelTask, input: FloatArray, shape: LongArray): Map<String, TensorOutput> {
         val spec = specs.getValue(task)
-        val session = sessions.getValue(task)
+        val session = sessions.getOrPut(task) { openSession(task, spec) }
         val tensor = OnnxTensor.createTensor(environment, FloatBuffer.wrap(input), shape)
         tensor.use {
             session.run(mapOf(spec.inputName to tensor)).use { result ->
@@ -51,8 +60,56 @@ class OnnxModels private constructor(
         }
     }
 
+    @Synchronized
+    fun release(task: ModelTask) {
+        sessions.remove(task)?.close()
+    }
+
+    @Synchronized
     override fun close() {
         sessions.values.forEach { it.close() }
+        sessions.clear()
+    }
+
+    private fun openSession(task: ModelTask, spec: ModelSpec): OrtSession {
+        val modelFile = File(root, spec.file)
+        if (!modelFile.isFile || spec.file !in verifiedFiles) {
+            if (!modelFile.isFile || sha256(modelFile) != spec.sha256) {
+                val temporary = File.createTempFile("model-", ".partial", root)
+                try {
+                    context.assets.open("models/${spec.file}").use { input ->
+                        temporary.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    check(sha256(temporary) == spec.sha256) { "The bundled ${task.manifestKey} model failed its checksum." }
+                    Files.move(temporary.toPath(), modelFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    temporary.delete()
+                }
+            }
+            verifiedFiles += spec.file
+        }
+        val options = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+        }
+        val session = try {
+            environment.createSession(modelFile.absolutePath, options)
+        } finally {
+            options.close()
+        }
+        try {
+            check(spec.inputName in session.inputNames) { "The bundled ${task.manifestKey} model has an unexpected input." }
+            check(session.outputNames.containsAll(spec.outputNames)) { "The bundled ${task.manifestKey} model has unexpected outputs." }
+            val input = session.inputInfo.getValue(spec.inputName).info as? TensorInfo
+                ?: error("The bundled ${task.manifestKey} model input is not a tensor.")
+            val size = if (task == ModelTask.CLASSIFIER) 448L else 640L
+            check(input.type == OnnxJavaType.FLOAT && input.shape.contentEquals(longArrayOf(1, 3, size, size))) {
+                "The bundled ${task.manifestKey} model has an unsupported input shape or type."
+            }
+            return session
+        } catch (error: Exception) {
+            session.close()
+            throw error
+        }
     }
 
     companion object {
@@ -65,8 +122,14 @@ class OnnxModels private constructor(
             } catch (error: Exception) {
                 throw IllegalStateException("The bundled model manifest could not be read.", error)
             }
-            val root = File(appContext.filesDir, "models")
+            require(manifest.getInt("schema_version") == 1) { "Unsupported offline model manifest version." }
+            val root = File(appContext.noBackupFilesDir, "models")
             check(root.mkdirs() || root.isDirectory) { "Private model storage could not be created." }
+            val legacyRoot = File(appContext.filesDir, "models")
+            legacyRoot.listFiles()?.filter { it.extension == "onnx" }?.forEach { legacy ->
+                val destination = File(root, legacy.name)
+                if (!destination.exists()) Files.move(legacy.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
             val environment = OrtEnvironment.getEnvironment()
             val specs = ModelTask.entries.associateWith { task ->
                 val entry = manifest.getJSONObject("models").getJSONObject(task.manifestKey)
@@ -82,39 +145,10 @@ class OnnxModels private constructor(
                     },
                 )
             }
-            val sessions = linkedMapOf<ModelTask, OrtSession>()
-            try {
-                specs.forEach { (task, spec) ->
-                    val assetName = "models/${spec.file}"
-                    val modelFile = File(root, spec.file)
-                    if (!modelFile.isFile || sha256(modelFile) != spec.sha256) {
-                        val tempFile = File(root, "${spec.file}.partial")
-                        appContext.assets.open(assetName).use { input ->
-                            tempFile.outputStream().use { output -> input.copyTo(output) }
-                        }
-                        check(sha256(tempFile) == spec.sha256) { "The bundled ${task.name.lowercase()} model failed its checksum." }
-                        modelFile.delete()
-                        check(tempFile.renameTo(modelFile)) { "The bundled ${task.name.lowercase()} model could not be installed." }
-                    }
-                    val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) }
-                    val session = try {
-                        environment.createSession(modelFile.absolutePath, options)
-                    } finally {
-                        options.close()
-                    }
-                    check(spec.inputName in session.inputNames) {
-                        "The bundled ${task.name.lowercase()} model has an unexpected input."
-                    }
-                    check(session.outputNames.containsAll(spec.outputNames)) {
-                        "The bundled ${task.name.lowercase()} model has unexpected outputs."
-                    }
-                    sessions[task] = session
-                }
-            } catch (error: Exception) {
-                sessions.values.forEach { it.close() }
-                throw IllegalStateException("A required offline model could not be loaded: ${error.message}", error)
+            require(specs.values.all { File(it.file).name == it.file && it.sha256.matches(Regex("[a-fA-F0-9]{64}")) }) {
+                "The bundled model metadata is invalid."
             }
-            return OnnxModels(environment, specs, sessions)
+            return OnnxModels(environment, specs, appContext, root)
         }
 
         private fun sha256(file: File): String {

@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,20 +21,17 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PrivatePhoto(file: File, description: String, modifier: Modifier = Modifier) {
     var bitmap by remember(file.absolutePath) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(file.absolutePath, file.lastModified()) {
+    LaunchedEffect(file.absolutePath) {
         bitmap = withContext(Dispatchers.IO) {
-            runCatching { RgbImage.decode(file).bitmap() }.getOrNull()
+            runCatching { RgbImage.decode(file, 640).bitmap() }.getOrNull()
         }
-    }
-    DisposableEffect(bitmap) {
-        onDispose { bitmap?.recycle() }
     }
     Box(modifier) {
         bitmap?.let { image ->
             Image(
                 bitmap = image.asImageBitmap(),
                 contentDescription = description,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }

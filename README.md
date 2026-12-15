@@ -327,12 +327,12 @@ RGB images only; externally visible traits only (no moisture, sweetness, aflatox
 
 The `android/` module is a standalone Kotlin app. Inspection, model inference, and harvest history run on the device without a server or internet connection. The FastAPI service and Python workflows above remain available for web use, training, and evaluation.
 
-Build prerequisites: JDK 17, Android SDK Platform 35, and Android Build Tools 35.0.0. Model export also needs the packages in `requirements-ml.txt` and these checkpoints in `data/weights/` (they are not stored in Git): `best.pt`, `efficientnetv2_s_corn.pt`, and `yolo11s_colab_best_2026-10-08.pt`.
+Build prerequisites: JDK 17, Android SDK Platform 37.0, and Android Build Tools 36.0.0. Model export also needs the packages in `requirements-ml.txt` and these checkpoints in `data/weights/` (they are not stored in Git): `best.pt`, `efficientnetv2_s_corn.pt`, and `yolo11s_colab_best_2026-10-08.pt`.
 
 Export the three local ONNX assets, then build the app:
 
 ```bash
-python training/export_android_models.py \
+python -m training.export_android_models \
   --weights-dir data/weights \
   --output-dir android/app/src/main/assets/models
 cd android
@@ -340,6 +340,12 @@ cd android
 ./gradlew :app:bundleDebug
 ```
 
-Gradle fails the build if any ONNX asset or the manifest is missing. The generated ONNX files are ignored by Git. The debug APK is at `android/app/build/outputs/apk/debug/app-debug.apk`; the Android App Bundle is at `android/app/build/outputs/bundle/debug/app-debug.aab`.
+Run source checks without exported model assets:
 
-Measured here: the three ONNX models total about 152 MiB; the universal debug APK is 252 MiB and the debug app bundle is 173 MiB. The APK includes native libraries for all supported CPU architectures. Device-specific download size and inspection speed still need an Android device to measure.
+```bash
+bash android/gradlew -p android compileDebugKotlin testDebugUnitTest lintDebug
+```
+
+Gradle verifies model presence and SHA-256 checksums when packaging assets. The generated ONNX files are ignored by Git. The debug APK is at `android/app/build/outputs/apk/debug/app-debug.apk`; the Android App Bundle is at `android/app/build/outputs/bundle/debug/app-debug.aab`.
+
+The FP32 models total about 152 MiB. Package sizes must be measured after exporting the assets and building with the current dependencies. The APK includes native libraries for all supported CPU architectures. Device-specific download size and inspection speed need an Android device to measure.

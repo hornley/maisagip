@@ -10,11 +10,16 @@ from tree_sitter_language_pack import get_parser
 
 
 PARSERS = {
+    ".gitignore": "gitignore",
     ".css": "css",
     ".html": "html",
     ".ini": "ini",
     ".json": "json",
     ".js": "javascript",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".xml": "xml",
+    ".properties": "properties",
     ".py": "python",
     ".sh": "bash",
     ".toml": "toml",
@@ -80,7 +85,7 @@ def parser_comments(data, language, filename):
     stack = [tree.root_node]
     while stack:
         node = stack.pop()
-        if node.type == "comment":
+        if node.type in {"comment", "line_comment", "block_comment", "multiline_comment"}:
             found.append(("comment", data[node.start_byte:node.end_byte].decode("utf-8")))
         stack.extend(node.children)
     return found
@@ -142,7 +147,7 @@ def extract(data, suffix, filename):
     stack = [tree.root_node]
     while stack:
         node = stack.pop()
-        if node.type == "comment":
+        if node.type in {"comment", "line_comment", "block_comment", "multiline_comment"}:
             found.append(("comment", data[node.start_byte:node.end_byte].decode("utf-8")))
         if suffix == ".html":
             found.extend(embedded_html_comments(node, data, filename))
@@ -201,7 +206,7 @@ def main():
         if belongs_to_nested_repository(candidate):
             continue
         path = pathlib.Path(candidate)
-        suffix = path.suffix.lower()
+        suffix = path.name if path.name in PARSERS else path.suffix.lower()
         if suffix in NON_CODE:
             continue
         if suffix not in PARSERS:
@@ -210,7 +215,8 @@ def main():
         try:
             current = extract(contents("WORKTREE", candidate), suffix, candidate)
             try:
-                baseline_suffix = pathlib.Path(prior).suffix.lower()
+                baseline_path = pathlib.Path(prior)
+                baseline_suffix = baseline_path.name if baseline_path.name in PARSERS else baseline_path.suffix.lower()
                 baseline = extract(contents(args.base, prior), baseline_suffix, prior)
             except subprocess.CalledProcessError:
                 baseline = []

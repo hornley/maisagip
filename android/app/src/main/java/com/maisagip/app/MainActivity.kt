@@ -1,5 +1,7 @@
 package com.maisagip.app
 
+import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
@@ -14,7 +16,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             MaisagipTheme {
                 MaisagipAppContent()
@@ -56,25 +59,29 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route.orEmpty()
-    val harvest by viewModel.activeHarvest.collectAsState()
-    val ears by viewModel.activeResults.collectAsState()
-    val history by viewModel.archivedHarvests.collectAsState()
-    val stagedFiles by viewModel.stagedFiles.collectAsState()
-    val inspectionState by viewModel.inspectionState.collectAsState()
-    val operationError by viewModel.operationError.collectAsState()
-    val confidence by viewModel.confidenceThreshold.collectAsState()
+    val harvest by viewModel.activeHarvest.collectAsStateWithLifecycle()
+    val ears by viewModel.activeResults.collectAsStateWithLifecycle()
+    val history by viewModel.archivedHarvests.collectAsStateWithLifecycle()
+    val mediaBusy by viewModel.mediaBusy.collectAsStateWithLifecycle()
+    val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
+    val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
+    val operationError by viewModel.operationError.collectAsStateWithLifecycle()
+    val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
     var confirmRollover by remember { mutableStateOf(false) }
 
     LaunchedEffect(inspectionState) {
         val saved = inspectionState as? InspectionUiState.Saved
         val first = saved?.results?.firstOrNull()
         if (first != null) {
-            navController.navigate("ear/${first.id}") {
-                popUpTo("inspection") { inclusive = true }
+            navController.navigate(if (saved.results.size > 1) "harvest" else "ear/${first.id}") {
+                popUpTo("media") { inclusive = true }
                 launchSingleTop = true
             }
+            viewModel.clearInspectionState()
         }
     }
+
+    BackHandler(enabled = inspectionState == InspectionUiState.Running) {}
 
     val tabs = listOf("harvest" to "Harvest", "history" to "History", "settings" to "Settings")
     val isTab = tabs.any { it.first == route }
@@ -94,7 +101,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (!isTab) TextButton(onClick = { navController.popBackStack() }) { Text("Back") }
+                    if (!isTab && route != "camera" && inspectionState != InspectionUiState.Running) TextButton(onClick = { navController.popBackStack() }) { Text("Back") }
                 },
             )
         },
@@ -136,12 +143,12 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             composable("history") { HarvestHistoryScreen(history) }
             composable("settings") { SettingsScreen(confidence, viewModel::setConfidenceThreshold) }
             composable("media") {
+                LaunchedEffect(Unit) { viewModel.refreshStagedFiles() }
                 MediaSelectionScreen(
-                    stagedStore = app.stagedMediaStore,
+                    onChoosePhotos = viewModel::importPhotos,
                     files = stagedFiles,
-                    busy = inspectionState == InspectionUiState.Running,
-                    onFilesChanged = viewModel::refreshStagedFiles,
-                    onRemove = { file -> app.stagedMediaStore.remove(file); viewModel.refreshStagedFiles() },
+                    busy = mediaBusy || inspectionState == InspectionUiState.Running,
+                    onRemove = viewModel::removePhoto,
                     onCamera = { navController.navigate("camera") },
                     onStartInspection = {
                         viewModel.inspect()
@@ -161,7 +168,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     state = inspectionState,
                     onChangePhotos = {
                         viewModel.clearInspectionState()
-                        navController.navigate("media")
+                        navController.popBackStack("media", inclusive = false)
                     },
                     onRetry = viewModel::inspect,
                     onReturnHome = {
@@ -203,7 +210,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     operationError?.let { message ->
         AlertDialog(
             onDismissRequest = viewModel::dismissOperationError,
-            title = { Text("Could not save harvest") },
+            title = { Text("Could not complete operation") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = viewModel::dismissOperationError) { Text("OK") } },
         )
