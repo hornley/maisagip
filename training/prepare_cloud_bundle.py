@@ -11,12 +11,12 @@ from collections import Counter
 from pathlib import Path
 
 from backend.app import config
-from training.make_dataset_split import COLAB_FIXED_DETECTOR_SPLITS, RATIOS
+from training.make_dataset_split import COLAB_FIXED_DETECTOR_SPLITS, RATIOS, source_groups
 from training.validate_dataset import check_label_lines
 
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 SPLITS = ("train", "val", "test")
-EAR_VIEW = re.compile(r"^(ear\d{3})_v([1-4])$", re.IGNORECASE)
+EAR_VIEW = re.compile(r"^(ear\d{3,})_v([1-4])$", re.IGNORECASE)
 SEED = 42
 
 _REQUIRED_FILES = (
@@ -77,9 +77,6 @@ def _ear_views(images: dict[str, Path], description: str) -> set[str]:
         match = EAR_VIEW.fullmatch(stem)
         assert match is not None  # _image_files checked this.
         views.setdefault(match.group(1).lower(), set()).add(int(match.group(2)))
-    incomplete = sorted(ear for ear, numbers in views.items() if numbers != {1, 2, 3, 4})
-    if incomplete:
-        raise ValueError(f"{description} must have exactly four views per ear: {', '.join(incomplete)}")
     return set(views)
 
 
@@ -127,21 +124,40 @@ def _sources(root: Path) -> tuple[dict[str, dict[str, Path]], dict[str, Path], d
     return classifier, detector, label_paths
 
 
-def _assign(ears_by_variety: dict[str, set[str]]) -> dict[str, str]:
+def _assign(ears_by_variety: dict[str, set[str]], groups: dict[str, str]) -> dict[str, str]:
     yellow = set(ears_by_variety["yellow_sweet_corn"])
-    missing_fixed = sorted(set(COLAB_FIXED_DETECTOR_SPLITS) - yellow)
-    if missing_fixed:
-        raise ValueError(f"Fixed yellow ears are missing: {', '.join(missing_fixed)}")
-    assignments = dict(COLAB_FIXED_DETECTOR_SPLITS)
+    use_fixed = set(COLAB_FIXED_DETECTOR_SPLITS) <= yellow and all(
+        groups[ear] == f"ear:{ear}" for ear in COLAB_FIXED_DETECTOR_SPLITS
+    )
+    fixed = dict(COLAB_FIXED_DETECTOR_SPLITS) if use_fixed else {}
+    grouped = {}
+    for variety, ears in ears_by_variety.items():
+        for ear in ears:
+            grouped.setdefault(groups[ear], []).append((ear, variety))
+    assignments = {}
+    for group, members in grouped.items():
+        fixed_splits = {fixed[ear] for ear, _ in members if ear in fixed}
+        if len(fixed_splits) > 1:
+            raise ValueError(f"Source group {group} conflicts with fixed split assignments")
+        if fixed_splits:
+            assignments.update({ear: next(iter(fixed_splits)) for ear, _ in members})
     for variety in config.VARIETY_CLASSES:
-        remaining = sorted(ears_by_variety[variety] - set(assignments))
+        remaining = sorted(
+            group for group, members in grouped.items()
+            if any(member_variety == variety for _, member_variety in members)
+            and not any(ear in assignments for ear, _ in members)
+        )
         random.Random(SEED).shuffle(remaining)
         train_end = int(len(remaining) * RATIOS["train"])
         val_end = int(len(remaining) * (RATIOS["train"] + RATIOS["val"]))
-        for split, group in zip(
+        if len(remaining) >= 3:
+            train_end = min(max(1, train_end), len(remaining) - 2)
+            val_end = min(max(train_end + 1, val_end), len(remaining) - 1)
+        for split, split_groups in zip(
             SPLITS, (remaining[:train_end], remaining[train_end:val_end], remaining[val_end:])
         ):
-            assignments.update({ear: split for ear in group})
+            for group in split_groups:
+                assignments.update({ear: split for ear, _ in grouped[group]})
     for variety, ears in ears_by_variety.items():
         for split in SPLITS:
             if not any(assignments[ear] == split for ear in ears):
@@ -178,10 +194,12 @@ def _readme(manifest: dict) -> str:
 This archive contains the EfficientNetV2-S variety classifier and Ultralytics
 detector experiment. Each image is stored once. Run the materialization step
 below after extraction to create the classifier folders using local hardlinks
-(or copies if hardlinks are unavailable). Both tasks use exactly the same ear-level split, so no
-views of one ear cross train, validation, and test. Original assignments for
-ear001–ear015 are preserved; remaining ears are assigned within each variety
-with seed {SEED}. Exact IDs and class counts are in `manifest.json`.
+(or copies if hardlinks are unavailable). Both tasks use the same split. Images
+from the same recorded video source and existing views of one ear stay together.
+The historical ear001–ear015 assignments are preserved when that full yellow-corn
+set is present without source-group overrides. Other groups are assigned within
+each variety with seed {SEED}.
+Exact IDs, source groups, and class counts are in `manifest.json`.
 
 {split_lines}
 
@@ -245,7 +263,8 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
     ears_by_variety = {
         variety: {_ear(stem) for stem in entries} for variety, entries in classifier.items()
     }
-    assignments = _assign(ears_by_variety)
+    groups = source_groups(root / "data/raw/originals", set().union(*ears_by_variety.values()))
+    assignments = _assign(ears_by_variety, groups)
     class_counts = Counter()
     split_class_counts = {split: Counter() for split in SPLITS}
     for stem, label in labels.items():
@@ -260,6 +279,7 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
         "ear_varieties": {
             ear: variety for variety, ears in ears_by_variety.items() for ear in ears
         },
+        "source_groups": groups,
         "detector_classes": list(config.DEFECT_CLASSES),
         "detector_class_counts": {name: class_counts[name] for name in config.DEFECT_CLASSES},
         "splits": {},
@@ -269,7 +289,8 @@ def create_bundle(project_root: str | Path, output: str | Path) -> Path:
         manifest["splits"][split] = {
             "ears": ears,
             "ear_count": len(ears),
-            "image_count": len(ears) * 4,
+            "image_count": sum(1 for stem in detector if _ear(stem) in ears),
+            "images": sorted(source.stem for stem, source in detector.items() if _ear(stem) in ears),
             "variety_ear_counts": {
                 variety: sum(ear in ears for ear in variety_ears)
                 for variety, variety_ears in ears_by_variety.items()

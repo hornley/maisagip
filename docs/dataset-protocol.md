@@ -24,7 +24,7 @@ data/raw/
 ```
 
 - The variety folder the photo sits in **is** the classifier label: `white_corn` or `yellow_sweet_corn`.
-- The detector uses single-ear photos/crops with matching YOLO box labels. The four views of one ear share an `ear{id}` so the splitter keeps them together.
+- The detector uses single-ear photos/crops with matching YOLO box labels. Each new image has its own dataset ID. Existing views of one ear share an `ear{id}`. Related source images must also share a source group as described in the README.
 - The segmenter uses multi-ear photos, with one polygon row for each visible ear instance. Split by source photo or capture/video session so near-duplicate frames cannot cross splits.
 
 ## 2. Class definitions (fixed order — do not reorder)
@@ -75,7 +75,7 @@ Fixed-order export reference:
 
 Build the segmentation set from photos that resemble the intended multi-ear input. Include varied ear counts, positions, sizes, lighting, and backgrounds. Keep each ear distinguishable and mostly visible; annotate each visible ear instance separately. If frames come from a video or burst, keep all frames from one source in the same split.
 
-The classifier and defect datasets use isolated ears and retain the controlled four-view capture below.
+The classifier and defect datasets use isolated ears. The following four-view procedure describes the earlier capture protocol; it is not required for new individual images.
 
 - **Turntable** (cheap lazy susan / rotating display) on a flat surface.
 - **Camera**: phone on a fixed stand, eye-level, ~40 cm from the ear, fixed zoom, fixed exposure, no flash.
@@ -89,11 +89,11 @@ The classifier and defect datasets use isolated ears and retain the controlled f
 
 ## 5. File organization and renaming
 
-1. Transfer photos from the phone into a temporary folder, ear by ear, in capture order.
-2. Rename each batch: `ear001_v1.jpg … ear001_v4.jpg`, `ear002_v1.jpg …` — consecutive IDs, no gaps.
-3. Copy the batch into `data/raw/classifier/{variety}/`.
-4. Copy the **same files** into `data/raw/detector/images/` (identical names).
-5. JPG or PNG only. Keep original resolution; do not resize or crop.
+1. Extract video frames or transfer individual images into a temporary folder.
+2. Import the images on the Dataset page, selecting their variety. Each image receives its own dataset ID.
+3. Draw a whole-ear box and boxes for visible defects on each image.
+4. Keep related images in the same source group before splitting. See the README section on grouping related images.
+5. Keep original resolution; do not resize or crop.
 
 ## 6. Annotation (per-ear defect detector boxes)
 
@@ -201,8 +201,9 @@ use the grouped seeded split, producing 22 train ears, 4 validation ears, and
 held out for final evaluation; the comparison is exploratory because it
 contains only five test ears.
 
-The splitter groups filenames by ear ID, so all four views of each ear remain in
-the same train, validation, or test split. Every model therefore consumes the same
+The splitter groups existing views by ear ID and recognizes extracted frame names
+or explicit source groups, so related images stay in the same train, validation,
+or test split. Every model therefore consumes the same
 ear-level split. Comparison results and checkpoints are written below
 `data/comparisons/yolo/`. The runner may regenerate the shared
 `data/detector/data.yaml`, but comparison runs do not modify the source detector

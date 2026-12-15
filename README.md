@@ -119,9 +119,21 @@ Utilization overrides: coverage ≥ 10% → reject; any mold/insect damage → a
 
 The defect detector predicts boxes, not masks. Older detector checkpoints may not include the appended `shriveled_kernels` class and must be retrained to predict it.
 
+## Extract video frames
+
+Install FFmpeg and use Python 3 to extract JPEG frames from every `.mov` file in a folder and its subfolders. Set the number of frames per second with `--fps`; for example, `--fps 3` extracts three frames per second.
+
+```bash
+python3 scripts/extract_mov_frames.py "/path/to/videos" --fps 3 --output-dir "/path/to/extracted-frames"
+```
+
+Each video gets a folder named after the video, under the same relative category folder. Existing nonempty video folders are skipped. Use a new output folder for a different extraction rate, or pass `--overwrite` to replace those video folders. The source videos remain in place. On macOS the script uses VideoToolbox when available; pass `--software-decode` to use software decoding.
+
+The Dataset page can import individual images, including multiple files with their original names. Select one variety for each import. Each image receives its own dataset ID and can be assigned and annotated. Existing multi-image records remain accessible. The training bundle accepts single images and existing multi-image records.
+
 ## Dataset conventions
 
-For variety and defect training, capture each ear with a fixed camera and turntable; roll it 90° between shots → `ear001_v1.jpg … ear001_v4.jpg`. The segmenter dataset is separate and contains photos with one or more ears, each annotated as its own mask. The resting contact band is never visible in the per-ear views — accepted as a documented delimitation.
+For variety and defect training, use individual images containing one ear. The Dataset page gives each imported image its own ID and stores it as `earNNN_v1.jpg`. Existing records with multiple views remain supported. The segmenter dataset is separate and contains photos with one or more ears, each annotated as its own mask.
 
 HEIC/HEIF inputs are decoded with `pillow-heif`, orientation-corrected, converted to RGB, and stored for training as canonical JPEGs. The untouched upload is archived under `data/raw/originals/` with its dataset-relative path. Install this support with the normal dependencies:
 
@@ -136,6 +148,21 @@ python -m training.normalize_heic_dataset --input-root data/raw --originals-root
 ```
 
 The migration never removes HEIC/HEIF files or overwrites an existing JPEG. It requires POSIX descriptor-relative no-follow filesystem I/O and fails closed on platforms without it. Corrupt files are reported and must be reviewed before training.
+
+### Group related images for splitting
+
+The training splitter groups existing images by ear ID. For images imported by the Dataset page, it also recognizes the extractor's original names such as `IMG_1234_000001.jpg` in `data/raw/originals/` and keeps frames with the same video filename together. Keep the original filenames and archived originals. If different videos share a filename, they are conservatively treated as one group.
+
+For other filenames, provide `data/raw/source_groups.csv` to identify related images. For example:
+
+```csv
+ear_id,source_group
+ear1001,corn-video-a
+ear1002,corn-video-a
+ear1003,corn-video-b
+```
+
+Use the same group for all images of the same physical ear, including images from different videos when applicable. A CSV entry overrides automatic filename detection. Images without a recognized or explicit group are split by their dataset ID, so provide groups for related images before training. Source groups are assigned as units; split proportions are approximate when groups have different sizes. Review the cloud bundle's `manifest.json` before training. The historical fixed split rejects source groups that conflict with its fixed assignments.
 
 ### Per-ear defect detector annotations
 
@@ -181,7 +208,7 @@ Validate → split → train:
 
 ```bash
 python -m training.validate_dataset
-python -m training.make_dataset_split --seed 42  # leak-free ear-level 80/10/10 split
+python -m training.make_dataset_split --seed 42
 pip install -r requirements-ml.txt
 python -m training.train_classifier --epochs 30
 python -m training.train_detector --epochs 100
@@ -202,9 +229,10 @@ python -m training.prepare_cloud_bundle \
   --output maisagip-cloud-joint-training-2026-10-08.zip
 ```
 
-The bundle builds one shared ear-level train/validation/test assignment for both
-tasks. It preserves the approved assignments for `ear001`–`ear015`, then assigns
-the remaining ears within each variety using seed 42. The archive stores each
+The bundle builds one shared train/validation/test assignment for both
+tasks. When the complete historical yellow-corn set is present without source-group
+assignments, it preserves the approved assignments for `ear001`–`ear015`. It assigns remaining source groups
+within each variety using seed 42. The archive stores each
 image once, plus detector labels, eight-class metadata, training and evaluation
 scripts, and `CLOUD_README.md` with the Colab commands. A setup command in that
 guide creates the classifier folders after extraction. It does not alter the
@@ -233,8 +261,8 @@ python -m training.yolo_comparison \
   --yolov7-root /path/to/yolov7
 ```
 
-The split is made at ear level: all four views of an ear stay together in train,
-validation, or test, so the models use the same leak-free split. Results and
+Images with the same recorded source group and existing views of one ear stay
+together in train, validation, or test. Results and
 comparison checkpoints are isolated under `data/comparisons/yolo/`. The runner may
 regenerate the shared `data/detector/data.yaml`, but it does not modify the source
 detector images or labels and never copies comparison checkpoints into production
