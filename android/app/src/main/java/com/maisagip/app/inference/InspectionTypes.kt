@@ -43,8 +43,14 @@ data class EarFinding(
     val viewCount: Int,
     val previewFileName: String,
     val previewJpeg: ByteArray? = null,
+    val batchBox: Box? = null,
+    val batchNumber: Int? = null,
+    val detectionConfidence: Float? = null,
 ) {
     fun toJson(): String = JSONObject().apply {
+        batchBox?.let { put("batchBox", it.toJson()) }
+        batchNumber?.let { put("batchNumber", it) }
+        detectionConfidence?.let { put("detectionConfidence", it.toDouble()) }
         put("gradeKey", gradeKey)
         put("gradeLabel", gradeLabel)
         put("varietyClass", varietyClass)
@@ -112,6 +118,9 @@ data class EarFinding(
                 viewCount = value.getInt("viewCount"),
                 previewFileName = value.getString("previewFileName"),
                 previewJpeg = null,
+                batchBox = value.optJSONObject("batchBox")?.toBox(),
+                batchNumber = if (value.has("batchNumber")) value.getInt("batchNumber") else null,
+                detectionConfidence = if (value.has("detectionConfidence")) value.getDouble("detectionConfidence").toFloat() else null,
             )
         }
     }

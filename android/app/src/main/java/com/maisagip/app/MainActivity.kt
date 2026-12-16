@@ -5,6 +5,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +35,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.maisagip.app.ui.BatchResultScreen
 import com.maisagip.app.ui.CameraCaptureScreen
 import com.maisagip.app.ui.EarResultScreen
 import com.maisagip.app.ui.HarvestHistoryScreen
@@ -73,7 +79,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         val saved = inspectionState as? InspectionUiState.Saved
         val first = saved?.results?.firstOrNull()
         if (first != null) {
-            navController.navigate(if (saved.results.size > 1) "harvest" else "ear/${first.id}") {
+            navController.navigate("batch/${first.id}") {
                 popUpTo("media") { inclusive = true }
                 launchSingleTop = true
             }
@@ -93,6 +99,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "camera" -> "Camera"
         "inspection" -> if (inspectionState is InspectionUiState.NeedsReview) "Review photos" else "Inspection"
         "ear/{id}" -> "Ear result"
+        "batch/{id}" -> "Batch results"
         else -> "Maisagip"
     }
 
@@ -117,7 +124,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                                 restoreState = true
                             }
                         },
-                        icon = {},
+                        icon = { Icon(when (tabRoute) { "harvest" -> Icons.Filled.Home; "history" -> Icons.AutoMirrored.Filled.List; else -> Icons.Filled.Settings }, contentDescription = null) },
                         label = { Text(label) },
                     )
                 }
@@ -137,7 +144,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     onStartNextHarvest = {
                         if (harvest == null) viewModel.startHarvest() else confirmRollover = true
                     },
-                    onOpenResult = { result -> navController.navigate("ear/${result.id}") },
+                    onOpenResult = { result -> navController.navigate("batch/${result.id}") },
                 )
             }
             composable("history") { HarvestHistoryScreen(history) }
@@ -179,6 +186,15 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                         }
                     },
                 )
+            }
+            composable("batch/{id}") { entry ->
+                val id = entry.arguments?.getString("id")
+                val selected = ears.firstOrNull { it.id == id }
+                if (selected == null) {
+                    Text("Loading inspection…", modifier = Modifier.padding(20.dp))
+                } else {
+                    BatchResultScreen(ears.filter { it.imageDirectory == selected.imageDirectory }, onOpenResult = { navController.navigate("ear/${it.id}") })
+                }
             }
             composable("ear/{id}") { entry ->
                 val id = entry.arguments?.getString("id")

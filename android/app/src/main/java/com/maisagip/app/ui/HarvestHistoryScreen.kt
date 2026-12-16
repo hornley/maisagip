@@ -33,7 +33,7 @@ fun HarvestHistoryScreen(harvests: List<HarvestEntity>) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(dateLabel(harvest.startedAtMillis), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text("${harvest.earCount} ears", style = MaterialTheme.typography.titleMedium)
+                        Text("${harvest.earCount} ${if (harvest.earCount == 1) "ear" else "ears"}", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
                         "Extra ${harvest.extraCount} · Class I ${harvest.classICount} · Class II ${harvest.classIICount} · Reject ${harvest.rejectCount}",
