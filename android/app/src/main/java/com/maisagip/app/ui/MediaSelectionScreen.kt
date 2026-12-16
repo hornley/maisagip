@@ -20,7 +20,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -42,6 +45,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +75,7 @@ fun MediaSelectionScreen(
     onCamera: () -> Unit,
     onStartInspection: () -> Unit,
 ) {
+    var withHusk by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
         if (uris.isNotEmpty()) onChoosePhotos(uris)
     }
@@ -77,6 +84,28 @@ fun MediaSelectionScreen(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Text("Choose inspection mode", style = MaterialTheme.typography.headlineSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = !withHusk, onClick = { withHusk = false }, enabled = !busy)
+            Column {
+                Text("Without husk", style = MaterialTheme.typography.titleMedium)
+                Text("Grade visible kernels and defects.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = withHusk, onClick = { withHusk = true }, enabled = !busy)
+            Column {
+                Text("With husk", style = MaterialTheme.typography.titleMedium)
+                Text("External screening requires a validated husk model.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (withHusk) {
+            Card {
+                Text("With-husk AI inspection is not available yet. The current model has not been validated for husks and cannot reliably rule out hidden defects. Please inspect these ears manually.", modifier = Modifier.padding(16.dp))
+            }
+        } else {
+        Text("Arrange ears in one layer with space between them. Use one photo for a tray, or several photos of the same ear for a multi-view inspection.", style = MaterialTheme.typography.bodyMedium)
+        HorizontalDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = onCamera,
@@ -116,7 +145,9 @@ fun MediaSelectionScreen(
                 onClick = onStartInspection,
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) { Text(if (busy) "Inspecting" else "Start inspection") }
+            ) { Text(if (busy) "Preparing photos" else "Start inspection") }
+        }
+        Text("Results describe visible surfaces only. Hidden or obstructed defects may not be detected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -163,6 +194,8 @@ fun CameraCaptureScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(onClick = onBack, enabled = !capturing) { Text("Back") }
         if (permissionGranted) {
+            Text("Without husk · batch tray", style = MaterialTheme.typography.titleMedium)
+            Text("Keep the whole tray in view and leave space between ears.", style = MaterialTheme.typography.bodyMedium)
             CameraPreview(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 onError = { error = it },
@@ -233,6 +266,8 @@ private fun CameraPreview(
     val owner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     var capture by remember { mutableStateOf<ImageCapture?>(null) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val future = remember { ProcessCameraProvider.getInstance(context) }
 
@@ -253,19 +288,26 @@ private fun CameraPreview(
                     cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
                     else -> error("No camera is available on this device.")
                 }
-                cameraProvider.bindToLifecycle(owner, selector, preview, imageCapture)
+                camera = cameraProvider.bindToLifecycle(owner, selector, preview, imageCapture)
                 capture = imageCapture
             }.onFailure { onError(it.message ?: "Camera could not be opened.") }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             disposed = true
             provider?.unbindAll()
+            camera = null
             provider = null
         }
     }
 
     Box(modifier) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 80.dp).border(2.dp, Color.White.copy(alpha = 0.75f), RoundedCornerShape(20.dp)))
+        if (camera?.cameraInfo?.hasFlashUnit() == true) {
+            OutlinedButton(onClick = { torchOn = !torchOn; camera?.cameraControl?.enableTorch(torchOn) }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                Text(if (torchOn) "Flash on" else "Flash off")
+            }
+        }
         Button(
             onClick = { capture?.let(onCaptureReady) },
             enabled = capture != null && !busy,

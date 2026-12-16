@@ -37,6 +37,7 @@ fun EarResultScreen(result: EarResultEntity, onInspectMore: () -> Unit) {
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                finding.batchNumber?.let { Text("Corn ${it.toString().padStart(2, '0')}", style = MaterialTheme.typography.labelLarge) }
                 Text(finding.gradeLabel, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
                 Text(varietyName(finding.varietyClass), style = MaterialTheme.typography.titleLarge)
                 if (finding.needsReinspection) {
@@ -58,6 +59,7 @@ fun EarResultScreen(result: EarResultEntity, onInspectMore: () -> Unit) {
                 Metric("Ear size", finding.earSize.replaceFirstChar { it.uppercase() })
             }
         }
+        finding.detectionConfidence?.let { confidence -> item { Text("Ear detection confidence: ${percent(confidence)}", style = MaterialTheme.typography.bodySmall) } }
         item { Text("Detected defects", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         if (finding.defects.isEmpty()) {
             item { Text("No supported defects detected", color = MaterialTheme.colorScheme.onSurfaceVariant) }

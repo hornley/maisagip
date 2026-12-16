@@ -7,7 +7,7 @@ import kotlin.math.round
 
 data class ViewPredictionSummary(val number: Int, val variety: String, val confidence: Float)
 
-class NoEarsFoundException : Exception("No ears were found. Retake the photo or choose another image.")
+class NoEarsFoundException : Exception("No corn ears were detected. Position the corn within the camera frame and try again.")
 
 class InconsistentVarietyException(val predictions: List<ViewPredictionSummary>) :
     Exception("The selected views show different corn varieties. Review the photos and replace any incorrect view.")
@@ -47,16 +47,40 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
             val originalTraits = TraitEstimator.estimate(image, listOf(Detection("corn_ear", ear.confidence, bounds)))
             val view = analyzed.copy(traits = analyzed.traits.copy(earSize = originalTraits.earSize, earSizeFraction = originalTraits.earSizeFraction))
             val merged = ViewMerger.merge(listOf(view), confidenceThreshold)
-            val result = buildFinding(merged, confidenceThreshold, viewCount = 1)
+            val finding = buildFinding(merged, confidenceThreshold, viewCount = 1)
+            val edge = bounds.x0 <= 0f || bounds.y0 <= 0f || bounds.x1 >= image.width || bounds.y1 >= image.height
+            val uncertain = ear.confidence < confidenceThreshold || edge || finding.needsReinspection
+            val reasons = finding.reviewReasons + listOfNotNull(
+                if (ear.confidence < confidenceThreshold) "Ear detection confidence is below the selected threshold." else null,
+                if (edge) "The ear touches the image edge and may be partially visible." else null,
+            )
+            val result = if (uncertain) finding.copy(
+                gradeKey = "Review", gradeLabel = "Unable to assess", needsReinspection = true,
+                reviewReasons = reasons, gradeReasons = reasons.ifEmpty { listOf("The available image needs review.") }, recommendations = emptyList(),
+                utilization = "undetermined", utilizationReason = "Retake the photo or inspect this ear manually.",
+            ) else finding
             result.copy(
                 previewFileName = "ear-%03d.jpg".format(java.util.Locale.ROOT, index + 1),
                 previewJpeg = view.previewJpeg,
+                batchNumber = index + 1,
+                batchBox = Box(bounds.x0 / image.width, bounds.y0 / image.height, bounds.x1 / image.width, bounds.y1 / image.height),
+                detectionConfidence = ear.confidence,
             )
         }.toList().ifEmpty { throw NoEarsFoundException() }
     }
 
     private fun inspectViews(files: List<File>, confidenceThreshold: Float): List<EarFinding> {
-        val views = files.map { file -> analyzeView(ImagePreprocessor.decode(file), confidenceThreshold) }
+        val views = files.map { file ->
+            val image = ImagePreprocessor.decode(file)
+            val prepared = ImagePreprocessor.letterbox(image)
+            val outputs = models.run(ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
+            require(outputs.size >= 2) { "The ear segmentation model returned incomplete outputs." }
+            val ears = YoloPostprocessor.segments(outputs[0], outputs[1], prepared, models.classNames(ModelTask.SEGMENTER)).take(2).toList()
+            if (ears.isEmpty()) throw NoEarsFoundException()
+            require(ears.size == 1) { "Multiple ears were detected in a multi-view photo. Use one tray photo for a batch, or select views of one ear." }
+            analyzeView(image, confidenceThreshold)
+        }
+        models.release(ModelTask.SEGMENTER)
         val confidentPredictions = views.mapIndexed { index, view ->
             ViewPredictionSummary(index + 1, view.variety.className, view.variety.confidence)
         }.filter { it.confidence >= confidenceThreshold }

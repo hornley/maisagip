@@ -3,6 +3,8 @@ package com.maisagip.app.data
 import android.content.Context
 import androidx.room.withTransaction
 import com.maisagip.app.inference.EarFinding
+import com.maisagip.app.inference.ImagePreprocessor
+import android.graphics.Bitmap
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -41,6 +43,16 @@ class HarvestRepository(context: Context, private val database: HarvestDatabase)
         check(directory.mkdirs() || directory.isDirectory) { "Could not prepare harvest photo storage." }
 
         try {
+            if (stagedFiles.size == 1 && findings.any { it.batchBox != null }) {
+                val bitmap = ImagePreprocessor.decode(stagedFiles.single()).bitmap()
+                try {
+                    File(directory, "batch.jpg").outputStream().use { output ->
+                        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) { "Could not save the batch preview." }
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
             findings.forEach { finding ->
                 val preview = finding.previewJpeg ?: error("Inspection preview is missing.")
                 File(directory, finding.previewFileName).writeBytes(preview)
