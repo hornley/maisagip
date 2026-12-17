@@ -1,6 +1,5 @@
 package com.maisagip.app.ui
 
-import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import androidx.compose.animation.core.RepeatMode
@@ -30,12 +29,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,11 +53,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.maisagip.app.ScanTimings
 import com.maisagip.app.data.EarResultEntity
 import com.maisagip.app.inference.Box as EarBox
 import com.maisagip.app.inference.EarFinding
@@ -71,13 +66,11 @@ import com.maisagip.app.ui.components.BottomActionBar
 import com.maisagip.app.ui.components.GradeBadge
 import com.maisagip.app.ui.components.GradeKind
 import com.maisagip.app.ui.components.GradeOrder
-import com.maisagip.app.ui.components.InfoChip
 import com.maisagip.app.ui.components.KernelLoader
 import com.maisagip.app.ui.components.MaisCard
 import com.maisagip.app.ui.components.MilestoneBanner
 import com.maisagip.app.ui.components.PrimaryButton
 import com.maisagip.app.ui.components.QuietButton
-import com.maisagip.app.ui.components.RoundIconButton
 import com.maisagip.app.ui.components.SecondaryButton
 import com.maisagip.app.ui.components.SectionTitle
 import com.maisagip.app.ui.components.StatTile
@@ -180,7 +173,6 @@ internal fun BatchResultContent(
     onReturnHome: () -> Unit,
     modifier: Modifier = Modifier,
     banner: BatchBanner? = null,
-    timings: ScanTimings? = null,
     harvestEarCount: Int? = null,
     fresh: Boolean = false,
     onDismissFresh: () -> Unit = {},
@@ -194,12 +186,13 @@ internal fun BatchResultContent(
         if (photo is PhotoState.Ready) return@LaunchedEffect
         photo = if (photoFile == null) PhotoState.Unavailable else withContext(Dispatchers.IO) { decodePreview(photoFile) }
     }
-    var selected by remember { mutableStateOf<Int?>(null) }
     var highlight by remember { mutableStateOf<GradeKind?>(null) }
     val total = ordered.size
     val analyzed = ordered.count { it.finding != null }
-    val debuggable = (LocalContext.current.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    val timingText = if (debuggable && timings != null) timingLabel(timings) else null
+    val variety = remember(ordered) { batchVarietyLabel(ordered) }
+    val openEar: (Int) -> Unit = { number ->
+        ordered.firstOrNull { it.number == number }?.row?.let { row -> onOpenFullResult?.invoke(row) }
+    }
 
     Column(modifier.fillMaxSize()) {
         LazyColumn(
@@ -208,21 +201,32 @@ internal fun BatchResultContent(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        listOfNotNull(dateMillis?.let { dateLabel(it) }, mode.label).joinToString(" · "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.soil,
-                    )
-                    Text(
-                        when {
-                            total == 0 && inProgress -> "Finding ears…"
-                            total == 0 -> "No ears found"
-                            else -> "$total ${if (total == 1) "ear" else "ears"} found"
-                        },
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = colors.ink,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            listOfNotNull(dateMillis?.let { dateLabel(it) }, mode.label).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.soil,
+                        )
+                        Text(
+                            when {
+                                total == 0 && inProgress -> "Finding ears…"
+                                total == 0 -> "No ears found"
+                                else -> "$total ${if (total == 1) "ear" else "ears"} found"
+                            },
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = colors.ink,
+                        )
+                    }
+                    if (variety != null) {
+                        Text(
+                            variety,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.soil,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
                 }
             }
             if (fresh && !inProgress) {
@@ -237,16 +241,15 @@ internal fun BatchResultContent(
                     PhotoState.Unavailable -> if (inProgress && ordered.isEmpty()) {
                         CombiningCard()
                     } else {
-                        PhotoUnavailable(ordered, onSelect = { selected = it })
+                        PhotoUnavailable(ordered, onSelect = openEar)
                     }
-                    is PhotoState.Ready -> BatchPhoto(current.bitmap, ordered, highlight, timingText, onSelect = { selected = it })
+                    is PhotoState.Ready -> BatchPhoto(current.bitmap, ordered, highlight, onSelect = openEar)
                 }
             }
             if (unreadable) item { Text("Some saved results could not be read.", color = colors.error, style = MaterialTheme.typography.bodyLarge) }
             if (ordered.isNotEmpty()) {
                 item { GradeLegend(showNotGradable = ordered.any { it.kind == GradeKind.NotGradable }) }
                 item { BatchSummary(ordered, total, analyzed, highlight, onToggle = { highlight = if (highlight == it) null else it }) }
-                item { TraySummary(ordered, analyzed, total) }
                 if (mode == InspectionMode.WithoutHusk && analyzed == total && ordered.all { it.finding?.size == SizeReading.Unavailable }) {
                     item { ScaleHint() }
                 }
@@ -261,18 +264,6 @@ internal fun BatchResultContent(
                 modifier = Modifier.fillMaxWidth(),
             )
             QuietButton("Back to harvest", onReturnHome, Modifier.fillMaxWidth(), enabled = !inProgress)
-        }
-    }
-
-    selected?.let { number ->
-        if (ordered.any { it.number == number }) {
-            EarDetailsSheet(
-                ears = ordered,
-                selectedNumber = number,
-                onSelect = { selected = it },
-                onDismiss = { selected = null },
-                onOpenFullResult = onOpenFullResult,
-            )
         }
     }
 }
@@ -290,12 +281,6 @@ private fun decodePreview(file: File): PhotoState {
         }
     }.getOrNull()
     return if (bitmap == null) PhotoState.Unavailable else PhotoState.Ready(bitmap)
-}
-
-private fun timingLabel(timings: ScanTimings): String {
-    val outline = timings.firstOutlineMs?.let { "outlines $it ms" } ?: "outlines …"
-    val all = timings.allResultsMs?.let { "all results $it ms" } ?: "all results …"
-    return "$outline · $all"
 }
 
 @Composable
@@ -368,7 +353,6 @@ private fun BatchPhoto(
     image: Bitmap,
     items: List<BatchEar>,
     highlight: GradeKind?,
-    timingText: String?,
     onSelect: (Int) -> Unit,
 ) {
     var zoom by remember(image) { mutableStateOf(1f) }
@@ -481,14 +465,6 @@ private fun BatchPhoto(
                     }
                 }
             }
-            timingText?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
         }
         Text("Pinch to zoom · tap an ear for details", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -562,30 +538,6 @@ private fun BatchSummary(
 }
 
 @Composable
-private fun TraySummary(items: List<BatchEar>, analyzed: Int, total: Int) {
-    val colors = MaisTheme.colors
-    val rejects = items.count { it.kind == GradeKind.Reject }
-    val reviews = items.count { it.kind == GradeKind.Review }
-    val pullOut = rejects + reviews
-    val text = when {
-        pullOut == 0 && analyzed < total -> "Tray summary: nothing to pull out so far."
-        pullOut == 0 -> "Tray summary: nothing to pull out."
-        else -> "Tray summary: pull out $pullOut ${if (pullOut == 1) "ear" else "ears"} ($rejects Reject, $reviews Review)."
-    }
-    MaisCard(color = if (pullOut > 0) colors.tone(GradeKind.Review).container else colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (pullOut > 0) MaisIcons.Review else MaisIcons.CheckCircle,
-                contentDescription = null,
-                tint = if (pullOut > 0) colors.tone(GradeKind.Review).ink else colors.husk,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-        }
-    }
-}
-
-@Composable
 private fun ScaleHint() {
     val colors = MaisTheme.colors
     MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
@@ -600,109 +552,26 @@ private fun ScaleHint() {
     }
 }
 
+internal fun batchVarietyLabel(ears: List<BatchEar>): String? {
+    val analyzed = ears.mapNotNull { it.finding }.filter { it.gradeKey != "NotGradable" && it.varietyClass != "unknown" }
+    val names = analyzed.filter { !it.needsReinspection }.ifEmpty { analyzed }.map { varietyName(it.varietyClass) }.distinct()
+    return when {
+        names.isEmpty() -> null
+        names.size == 1 -> names.single()
+        else -> "Mixed varieties"
+    }
+}
+
 internal fun earStatusLabel(finding: EarFinding): String = when {
     finding.gradeKey == "NotGradable" -> "Not gradable"
     finding.needsReinspection || finding.gradeKey == "Review" -> "Review needed"
     else -> finding.gradeLabel
 }
 
-internal fun earReason(finding: EarFinding): String = when {
-    finding.gradeKey == "NotGradable" -> finding.gradeReasons.firstOrNull().orEmpty()
-    finding.needsReinspection || finding.gradeKey == "Review" ->
-        finding.reviewReasons.firstOrNull() ?: finding.gradeReasons.firstOrNull() ?: "Low confidence, please check this ear."
-    else -> finding.gradeReasons.firstOrNull().orEmpty()
-}
-
-internal fun sizeLabel(reading: SizeReading): String = when (reading) {
-    is SizeReading.Calibrated -> "${reading.size.label} (${reading.size.range})" + if (reading.borderline) " · borderline" else ""
-    is SizeReading.Approximate -> "~${reading.size.label} (approx.)" + if (reading.borderline) " · borderline" else ""
-    SizeReading.NotDetermined -> "Size not determined"
-    SizeReading.Unavailable -> "Size unavailable"
-}
-
 internal fun sizeChipSuffix(reading: SizeReading): String? = when (reading) {
     is SizeReading.Calibrated -> reading.size.label + if (reading.borderline) " ≈" else ""
     is SizeReading.Approximate -> "~" + reading.size.label
     SizeReading.NotDetermined, SizeReading.Unavailable -> null
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun EarDetailsSheet(
-    ears: List<BatchEar>,
-    selectedNumber: Int,
-    onSelect: (Int) -> Unit,
-    onDismiss: () -> Unit,
-    onOpenFullResult: ((EarResultEntity) -> Unit)?,
-) {
-    val colors = MaisTheme.colors
-    val index = ears.indexOfFirst { it.number == selectedNumber }
-    val ear = ears[index]
-    val finding = ear.finding
-    val kind = ear.kind
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.surface,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RoundIconButton(MaisIcons.Back, "Previous ear", { onSelect(ears[index - 1].number) }, enabled = index > 0)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Corn ${ear.number.toString().padStart(2, '0')}", style = MaterialTheme.typography.titleLarge, color = colors.ink)
-                    if (finding != null && kind != null) {
-                        GradeBadge(kind, label = earStatusLabel(finding))
-                    } else {
-                        Text("Still analyzing this ear…", style = MaterialTheme.typography.bodyLarge, color = colors.inkMuted)
-                    }
-                }
-                RoundIconButton(MaisIcons.ChevronRight, "Next ear", { onSelect(ears[index + 1].number) }, enabled = index < ears.lastIndex)
-            }
-            if (finding != null && kind != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoChip(sizeLabel(finding.size), icon = MaisIcons.Harvest)
-                    if (kind != GradeKind.NotGradable) InfoChip(varietyName(finding.varietyClass), icon = MaisIcons.Tray)
-                    if (kind.needsPullOut()) {
-                        InfoChip(
-                            "Pull this ear out",
-                            icon = MaisIcons.Alert,
-                            container = colors.tone(kind).container,
-                            content = colors.tone(kind).ink,
-                        )
-                    }
-                }
-                val reason = earReason(finding)
-                if (reason.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Why", style = MaterialTheme.typography.labelMedium, color = colors.soil)
-                        Text(reason, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-                    }
-                }
-                if (finding.defects.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Findings", style = MaterialTheme.typography.labelMedium, color = colors.soil)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            finding.defects.forEach { defect ->
-                                InfoChip(
-                                    "${defect.className.replace('_', ' ').replaceFirstChar { it.uppercase() }} ×${defect.count}",
-                                    icon = MaisIcons.Alert,
-                                )
-                            }
-                        }
-                    }
-                } else if (kind != GradeKind.NotGradable) {
-                    Text("No defects found on the visible surface.", style = MaterialTheme.typography.bodyMedium, color = colors.inkMuted)
-                }
-                val row = ear.row
-                if (row != null && onOpenFullResult != null) {
-                    SecondaryButton("Open full details", { onOpenFullResult(row) }, Modifier.fillMaxWidth(), minHeight = 48.dp)
-                }
-            }
-        }
-    }
 }
 
 @MaisPreviews

@@ -67,6 +67,13 @@ object MaisIcons {
         "M4 16l4.5-4.5 4 4 2.5-2.5 5 5",
         "M15.5 8.5m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
     )
+    val FlipCamera = icon(
+        "FlipCamera",
+        "M20 12a8 8 0 0 0-13.5-5.8L4 8.5",
+        "M4 4v4.5h4.5",
+        "M4 12a8 8 0 0 0 13.5 5.8L20 15.5",
+        "M20 20v-4.5h-4.5",
+    )
     val Back = icon("Back", "M19 12H5", "M11 6l-6 6 6 6", mirror = true)
     val Close = icon("Close", "M6.5 6.5l11 11M17.5 6.5l-11 11")
     val Check = icon("Check", "M5 12.5l4.5 4.5L19 7.5")
