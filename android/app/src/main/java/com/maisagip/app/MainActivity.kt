@@ -43,6 +43,7 @@ import com.maisagip.app.ui.HarvestHomeScreen
 import com.maisagip.app.ui.InspectionScreen
 import com.maisagip.app.ui.MediaSelectionScreen
 import com.maisagip.app.ui.SettingsScreen
+import com.maisagip.app.ui.WelcomeScreen
 import com.maisagip.app.ui.theme.MaisagipTheme
 
 class MainActivity : ComponentActivity() {
@@ -73,6 +74,8 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
+    val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
+    val inspectionInProgress = inspectionState == InspectionUiState.Running || inspectionState is InspectionUiState.Processing
     var confirmRollover by remember { mutableStateOf(false) }
 
     LaunchedEffect(inspectionState) {
@@ -87,7 +90,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = inspectionState == InspectionUiState.Running) {}
+    BackHandler(enabled = inspectionInProgress) {}
 
     val tabs = listOf("harvest" to "Harvest", "history" to "History", "settings" to "Settings")
     val isTab = tabs.any { it.first == route }
@@ -102,18 +105,19 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "batch/{id}" -> "Batch results"
         else -> "Maisagip"
     }
+    val showAppChrome = route != "welcome"
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (showAppChrome) TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (!isTab && route != "camera" && inspectionState != InspectionUiState.Running) TextButton(onClick = { navController.popBackStack() }) { Text("Back") }
+                    if (!isTab && route != "camera" && !inspectionInProgress) TextButton(onClick = { navController.popBackStack() }) { Text("Back") }
                 },
             )
         },
         bottomBar = {
-            if (isTab) NavigationBar {
+            if (showAppChrome && isTab) NavigationBar {
                 tabs.forEach { (tabRoute, label) ->
                     NavigationBarItem(
                         selected = backStackEntry?.destination?.hierarchy?.any { it.route == tabRoute } == true,
@@ -131,7 +135,18 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             }
         },
     ) { padding ->
-        NavHost(navController = navController, startDestination = "harvest", modifier = Modifier.padding(padding)) {
+        NavHost(navController = navController, startDestination = if (hasContinuedAsGuest) "harvest" else "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
+            composable("welcome") {
+                WelcomeScreen(
+                    onContinueAsGuest = {
+                        viewModel.continueAsGuest()
+                        navController.navigate("harvest") {
+                            popUpTo("welcome") { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
             composable("harvest") {
                 HarvestHomeScreen(
                     harvest = harvest,
@@ -154,7 +169,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 MediaSelectionScreen(
                     onChoosePhotos = viewModel::importPhotos,
                     files = stagedFiles,
-                    busy = mediaBusy || inspectionState == InspectionUiState.Running,
+                    busy = mediaBusy || inspectionInProgress,
                     onRemove = viewModel::removePhoto,
                     onCamera = { navController.navigate("camera") },
                     onStartInspection = {

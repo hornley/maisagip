@@ -14,8 +14,8 @@ android {
         applicationId = "com.maisagip.app"
         minSdk = 28
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.0.1-compat"
+        versionCode = 4
+        versionName = "1.0.3-compat"
     }
 
     buildFeatures {

@@ -17,18 +17,26 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
     private val grader = GradeRules(appContext)
     private val recommendations = RecommendationRules()
 
-    fun inspect(files: List<File>, confidenceThreshold: Float): List<EarFinding> {
+    fun inspect(
+        files: List<File>,
+        confidenceThreshold: Float,
+        onEarInspected: (completed: Int, total: Int, finding: EarFinding) -> Unit = { _, _, _ -> },
+    ): List<EarFinding> {
         require(files.isNotEmpty()) { "Select at least one photo." }
         require(confidenceThreshold in 0.50f..0.80f) { "Confidence must be between 0.50 and 0.80." }
         return try {
-            if (files.size == 1) inspectSegmentedPhoto(files.single(), confidenceThreshold)
+            if (files.size == 1) inspectSegmentedPhoto(files.single(), confidenceThreshold, onEarInspected)
             else inspectViews(files, confidenceThreshold)
         } finally {
             models.close()
         }
     }
 
-    private fun inspectSegmentedPhoto(file: File, confidenceThreshold: Float): List<EarFinding> {
+    private fun inspectSegmentedPhoto(
+        file: File,
+        confidenceThreshold: Float,
+        onEarInspected: (completed: Int, total: Int, finding: EarFinding) -> Unit,
+    ): List<EarFinding> {
         val image = ImagePreprocessor.decode(file)
         val prepared = ImagePreprocessor.letterbox(image)
         val outputs = models.run(ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
@@ -39,10 +47,11 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
             prototypeOutput = outputs[1],
             input = prepared,
             classNames = models.classNames(ModelTask.SEGMENTER),
-        )
+        ).toList()
 
-        return ears.mapIndexedNotNull { index, ear ->
-            val (crop, bounds) = ImagePreprocessor.maskedCrop(image, ear.mask) ?: return@mapIndexedNotNull null
+        val findings = mutableListOf<EarFinding>()
+        ears.forEachIndexed { index, ear ->
+            val (crop, bounds) = ImagePreprocessor.maskedCrop(image, ear.mask) ?: return@forEachIndexed
             val analyzed = analyzeView(crop, confidenceThreshold)
             val originalTraits = TraitEstimator.estimate(image, listOf(Detection("corn_ear", ear.confidence, bounds)))
             val view = analyzed.copy(traits = analyzed.traits.copy(earSize = originalTraits.earSize, earSizeFraction = originalTraits.earSizeFraction))
@@ -59,14 +68,17 @@ class InspectionPipeline(context: Context, private val models: OnnxModels) {
                 reviewReasons = reasons, gradeReasons = reasons.ifEmpty { listOf("The available image needs review.") }, recommendations = emptyList(),
                 utilization = "undetermined", utilizationReason = "Retake the photo or inspect this ear manually.",
             ) else finding
-            result.copy(
+            val completedFinding = result.copy(
                 previewFileName = "ear-%03d.jpg".format(java.util.Locale.ROOT, index + 1),
                 previewJpeg = view.previewJpeg,
                 batchNumber = index + 1,
                 batchBox = Box(bounds.x0 / image.width, bounds.y0 / image.height, bounds.x1 / image.width, bounds.y1 / image.height),
                 detectionConfidence = ear.confidence,
             )
-        }.toList().ifEmpty { throw NoEarsFoundException() }
+            findings += completedFinding
+            onEarInspected(findings.size, ears.size, completedFinding)
+        }
+        return findings.ifEmpty { throw NoEarsFoundException() }
     }
 
     private fun inspectViews(files: List<File>, confidenceThreshold: Float): List<EarFinding> {
