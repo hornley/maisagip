@@ -12,11 +12,15 @@ import com.maisagip.app.inference.EarSlot
 import com.maisagip.app.inference.InconsistentVarietyException
 import com.maisagip.app.inference.InspectionMode
 import com.maisagip.app.inference.ViewPredictionSummary
+import com.maisagip.app.perf.InspectionTimings
+import com.maisagip.app.perf.StageTimer
 import java.io.File
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,10 +28,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-data class ScanTimings(val firstOutlineMs: Long? = null, val allResultsMs: Long? = null)
 
 sealed interface InspectionUiState {
     data object Idle : InspectionUiState
@@ -80,11 +83,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _inspectionMode = MutableStateFlow(InspectionMode.WithoutHusk)
     val inspectionMode: StateFlow<InspectionMode> = _inspectionMode.asStateFlow()
 
-    private val _scanTimings = MutableStateFlow(ScanTimings())
-    val scanTimings: StateFlow<ScanTimings> = _scanTimings.asStateFlow()
-
     private val _operationError = MutableStateFlow<String?>(null)
     val operationError: StateFlow<String?> = _operationError.asStateFlow()
+
+    private var exclusiveJob: Job? = null
+
+    private val isExclusiveBusy: Boolean
+        get() = exclusiveJob?.isActive == true
+
+    fun runExclusive(block: suspend CoroutineScope.() -> Unit): Boolean {
+        if (isExclusiveBusy || harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress) return false
+        exclusiveJob = viewModelScope.launch(block = block)
+        return true
+    }
+
+    fun cancelExclusive() {
+        exclusiveJob?.cancel()
+    }
 
     fun setInspectionMode(mode: InspectionMode) {
         if (_inspectionState.value.isInProgress) return
@@ -105,7 +120,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun releaseModels() {
-        if (_inspectionState.value.isInProgress) return
+        if (_inspectionState.value.isInProgress || isExclusiveBusy) return
         viewModelScope.launch(Dispatchers.Default) { app.releaseInspectionModels() }
     }
 
@@ -147,12 +162,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.stagedMediaStore.replaceFromUris(uris)
     }
 
-    fun removePhoto(file: File) = mutateMedia {
-        app.stagedMediaStore.remove(file)
+    fun importAndInspect(uris: List<Uri>) = viewModelScope.launch {
+        importPhotos(uris).join()
+        if (_operationError.value == null) inspect()
+    }
+
+    fun inspectCaptured() = viewModelScope.launch {
+        _stagedFiles.value = withContext(Dispatchers.IO) { app.stagedMediaStore.currentFiles() }
+        inspect()
     }
 
     private fun mutateMedia(operation: () -> Unit) = viewModelScope.launch {
-        if (_mediaBusy.value || _inspectionState.value.isInProgress) return@launch
+        if (_mediaBusy.value || _inspectionState.value.isInProgress || isExclusiveBusy) return@launch
         _mediaBusy.value = true
         try {
             _stagedFiles.value = withContext(Dispatchers.IO) {
@@ -185,7 +206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rolloverAndStartNext() = viewModelScope.launch {
-        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress) return@launch
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress || isExclusiveBusy) return@launch
         harvestBusy = true
         _operationError.value = null
         try {
@@ -204,25 +225,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspect() = viewModelScope.launch {
-        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress) return@launch
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress || isExclusiveBusy) return@launch
         val mode = _inspectionMode.value
         val photo = _stagedFiles.value.singleOrNull()
         val startedAt = System.nanoTime()
         fun elapsedMs() = (System.nanoTime() - startedAt) / 1_000_000L
-        _scanTimings.value = ScanTimings()
         _inspectionState.value = InspectionUiState.Running(photo, mode)
         try {
             val files = withContext(Dispatchers.IO) { app.stagedMediaStore.currentFiles() }
             require(files.isNotEmpty()) { "Choose at least one photo." }
+            val stageTimer = if (app.performance.enabled) StageTimer() else null
+            val wasWarm = stageTimer != null && app.inspectionPipeline.isWarm
+            val pipelineStartedAt = System.nanoTime()
             val findings = withContext(Dispatchers.Default) {
                 app.inspectionPipeline.inspect(
                     files = files,
                     confidenceThreshold = _confidenceThreshold.value,
                     mode = mode,
+                    stageTimer = stageTimer,
+                    workerLimit = if (app.performance.parallelEars.value) null else 1,
+                    isCancelled = { !isActive },
                     onEarsFound = { slots ->
                         val elapsed = elapsedMs()
                         Log.d(TAG, "first outlines after $elapsed ms for ${slots.size} ears")
-                        _scanTimings.update { it.copy(firstOutlineMs = elapsed) }
                         _inspectionState.update { current ->
                             if (current is InspectionUiState.Running) current.copy(slots = slots) else current
                         }
@@ -238,13 +263,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
             }
+            val pipelineNs = System.nanoTime() - pipelineStartedAt
             val analyzedIn = elapsedMs()
             Log.d(TAG, "all results after $analyzedIn ms")
-            _scanTimings.update { it.copy(allResultsMs = analyzedIn) }
+            var saveNs = 0L
             val rows = withContext(Dispatchers.IO) {
+                val saveStartedAt = System.nanoTime()
                 val saved = app.harvestRepository.saveInspection(findings, files)
+                saveNs = System.nanoTime() - saveStartedAt
                 app.stagedMediaStore.clear()
                 saved
+            }
+            if (stageTimer != null) {
+                app.performance.recordInspection(InspectionTimings.from(stageTimer, pipelineNs, saveNs), cold = !wasWarm)
             }
             refreshStagedFiles()
             _inspectionState.value = InspectionUiState.Saved(rows)

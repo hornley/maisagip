@@ -1,11 +1,13 @@
 package com.maisagip.app
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import com.maisagip.app.data.HarvestDatabase
 import com.maisagip.app.data.HarvestRepository
 import com.maisagip.app.data.StagedMediaStore
 import com.maisagip.app.inference.InspectionPipeline
 import com.maisagip.app.inference.OnnxModels
+import com.maisagip.app.perf.PerformanceRecorder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +22,8 @@ class MaisagipApplication : Application() {
     lateinit var harvestRepository: HarvestRepository
         private set
     lateinit var stagedMediaStore: StagedMediaStore
+        private set
+    lateinit var performance: PerformanceRecorder
         private set
 
     val onnxModels: OnnxModels by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { OnnxModels.load(this) }
@@ -44,6 +48,7 @@ class MaisagipApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        performance = PerformanceRecorder(enabled = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
         database = HarvestDatabase.get(this)
         harvestRepository = HarvestRepository(this, database)
         stagedMediaStore = StagedMediaStore(this)

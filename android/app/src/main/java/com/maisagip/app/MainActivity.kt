@@ -39,13 +39,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.maisagip.app.inference.EarFinding
+import com.maisagip.app.inference.ScanChoice
 import com.maisagip.app.ui.BatchResultScreen
 import com.maisagip.app.ui.CameraCaptureScreen
 import com.maisagip.app.ui.EarResultScreen
 import com.maisagip.app.ui.HarvestHistoryScreen
 import com.maisagip.app.ui.HarvestHomeScreen
 import com.maisagip.app.ui.InspectionScreen
-import com.maisagip.app.ui.MediaSelectionScreen
+import com.maisagip.app.perf.PerformancePanel
 import com.maisagip.app.ui.SettingsScreen
 import com.maisagip.app.ui.WelcomeScreen
 import com.maisagip.app.ui.theme.MaisagipTheme
@@ -73,14 +74,10 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val harvest by viewModel.activeHarvest.collectAsStateWithLifecycle()
     val ears by viewModel.activeResults.collectAsStateWithLifecycle()
     val history by viewModel.archivedHarvests.collectAsStateWithLifecycle()
-    val mediaBusy by viewModel.mediaBusy.collectAsStateWithLifecycle()
-    val stagedFiles by viewModel.stagedFiles.collectAsStateWithLifecycle()
     val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
     val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
-    val inspectionMode by viewModel.inspectionMode.collectAsStateWithLifecycle()
-    val scanTimings by viewModel.scanTimings.collectAsStateWithLifecycle()
     val inspectionInProgress = inspectionState is InspectionUiState.Running
     var confirmRollover by remember { mutableStateOf(false) }
     var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
@@ -93,7 +90,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     }
     val scanAgain: () -> Unit = {
         viewModel.clearInspectionState()
-        navController.navigate("media") {
+        navController.navigate("camera") {
             popUpTo("harvest") { inclusive = false }
             launchSingleTop = true
         }
@@ -107,7 +104,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 runCatching { EarFinding.fromJson(first.detailJson).batchBox == null }.getOrDefault(false)
             if (singleView) {
                 navController.navigate("ear/${first.id}") {
-                    popUpTo("media") { inclusive = true }
+                    popUpTo("camera") { inclusive = true }
                     launchSingleTop = true
                 }
                 viewModel.clearInspectionState()
@@ -122,7 +119,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
 
     LaunchedEffect(route) {
         if (route.isNotEmpty() && route != "batch/{id}" && route != "ear/{id}" && route != "inspection") freshBatch = null
-        if (route in setOf("harvest", "history", "settings", "media", "camera")) {
+        if (route in setOf("harvest", "history", "settings", "camera")) {
             if (inspectionState !is InspectionUiState.Running && inspectionState !is InspectionUiState.Idle) viewModel.clearInspectionState()
         }
         if (route in setOf("harvest", "history", "settings")) viewModel.releaseModels()
@@ -134,7 +131,6 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "harvest" -> "Maisagip"
         "history" -> "History"
         "settings" -> "Settings"
-        "media" -> "Add photos"
         "camera" -> "Camera"
         "inspection" -> when (inspectionState) {
             is InspectionUiState.NeedsReview -> "Review photos"
@@ -191,7 +187,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 },
                 onInspect = {
                     viewModel.clearInspectionState()
-                    navController.navigate("media")
+                    navController.navigate("camera") { launchSingleTop = true }
                 },
             )
         },
@@ -215,7 +211,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     onStartHarvest = viewModel::startHarvest,
                     onInspect = {
                         viewModel.clearInspectionState()
-                        navController.navigate("media")
+                        navController.navigate("camera") { launchSingleTop = true }
                     },
                     onStartNextHarvest = {
                         if (harvest == null) viewModel.startHarvest() else confirmRollover = true
@@ -224,30 +220,24 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 )
             }
             composable("history") { HarvestHistoryScreen(history) }
-            composable("settings") { SettingsScreen(confidence, viewModel::setConfidenceThreshold) }
-            composable("media") {
-                LaunchedEffect(Unit) {
-                    viewModel.refreshStagedFiles()
-                    viewModel.prepareScan()
-                }
-                MediaSelectionScreen(
-                    onChoosePhotos = viewModel::importPhotos,
-                    files = stagedFiles,
-                    mode = inspectionMode,
-                    onModeChange = viewModel::setInspectionMode,
-                    busy = mediaBusy || inspectionInProgress,
-                    onRemove = viewModel::removePhoto,
-                    onCamera = { navController.navigate("camera") },
-                    onStartInspection = {
-                        viewModel.inspect()
-                        navController.navigate("inspection")
-                    },
-                )
+            composable("settings") {
+                SettingsScreen(confidence, viewModel::setConfidenceThreshold) { PerformancePanel(viewModel) }
             }
             composable("camera") {
+                var choice by rememberSaveable { mutableStateOf(ScanChoice.Default) }
+                LaunchedEffect(choice) { viewModel.setInspectionMode(choice.mode) }
+                LaunchedEffect(Unit) { viewModel.prepareScan() }
+                LaunchedEffect(inspectionState) {
+                    if (inspectionState is InspectionUiState.Running) {
+                        navController.navigate("inspection") { launchSingleTop = true }
+                    }
+                }
                 CameraCaptureScreen(
                     stagedStore = app.stagedMediaStore,
-                    onCaptured = { viewModel.refreshStagedFiles(); navController.popBackStack() },
+                    choice = choice,
+                    onChoiceChange = { choice = it },
+                    onCaptured = viewModel::inspectCaptured,
+                    onPhotosPicked = viewModel::importAndInspect,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -255,10 +245,9 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 val saved = inspectionState as? InspectionUiState.Saved
                 InspectionScreen(
                     state = inspectionState,
-                    timings = scanTimings,
                     onChangePhotos = {
                         viewModel.clearInspectionState()
-                        navController.popBackStack("media", inclusive = false)
+                        if (!navController.popBackStack("camera", inclusive = false)) navController.navigate("camera")
                     },
                     onRetry = viewModel::inspect,
                     onReturnHome = goHome,
@@ -296,7 +285,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     Text("This result is no longer available.", style = MaterialTheme.typography.bodyLarge, color = MaisTheme.colors.ink, modifier = Modifier.padding(20.dp))
                 } else {
                     EarResultScreen(result, onInspectMore = {
-                        navController.navigate("media") { launchSingleTop = true }
+                        navController.navigate("camera") { launchSingleTop = true }
                     })
                 }
             }

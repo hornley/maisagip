@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.maisagip.app.InspectionUiState
-import com.maisagip.app.ScanTimings
 import com.maisagip.app.data.EarResultEntity
 import com.maisagip.app.inference.EarSlot
 import com.maisagip.app.inference.InspectionMode
@@ -55,7 +54,6 @@ private fun List<EarSlot>.toBatchEars(): List<BatchEar> = map { BatchEar(it.numb
 @Composable
 fun InspectionScreen(
     state: InspectionUiState,
-    timings: ScanTimings,
     onChangePhotos: () -> Unit,
     onRetry: () -> Unit,
     onReturnHome: () -> Unit,
@@ -109,7 +107,6 @@ fun InspectionScreen(
             onScanAgain = onScanAgain,
             onReturnHome = onReturnHome,
             banner = live.banner,
-            timings = timings,
             harvestEarCount = harvestEarCount,
             fresh = fresh,
             onDismissFresh = onDismissFresh,
@@ -207,7 +204,6 @@ private fun InspectionPartialPreview() = PreviewSurface {
     }
     InspectionScreen(
         state = InspectionUiState.Running(null, InspectionMode.WithoutHusk, slots),
-        timings = ScanTimings(firstOutlineMs = 820),
         onChangePhotos = {},
         onRetry = {},
         onReturnHome = {},
@@ -221,7 +217,6 @@ private fun InspectionPartialPreview() = PreviewSurface {
 private fun InspectionFailedPreview() = PreviewSurface {
     InspectionScreen(
         state = InspectionUiState.Failed("No corn ears were detected. Position the corn within the camera frame and try again."),
-        timings = ScanTimings(),
         onChangePhotos = {},
         onRetry = {},
         onReturnHome = {},

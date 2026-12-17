@@ -1,6 +1,9 @@
 package com.maisagip.app.inference
 
+import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
+import com.maisagip.app.perf.StageTimer
 import java.io.File
 import kotlin.math.exp
 import kotlin.math.round
@@ -23,11 +26,68 @@ class InspectionPipeline(
     private val grader = GradeRules(appContext)
     private val recommendations = RecommendationRules()
 
+    @Volatile
+    private var stageTimer: StageTimer? = null
+
+    private val workerLock = Any()
+    private val workerModels = mutableListOf<OnnxModels>()
+    private val cores = Runtime.getRuntime().availableProcessors()
+
+    val isWarm: Boolean
+        get() = models.isWarm()
+
+    private fun runModel(handle: OnnxModels, task: ModelTask, input: FloatArray, shape: LongArray): Map<String, TensorOutput> {
+        val timer = stageTimer ?: return handle.run(task, input, shape)
+        val startedAt = System.nanoTime()
+        try {
+            return handle.run(task, input, shape)
+        } finally {
+            timer.add(task, System.nanoTime() - startedAt)
+        }
+    }
+
+    private fun availableMemoryBytes(): Long {
+        val manager = appContext.getSystemService(ActivityManager::class.java) ?: return 0L
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        return if (info.lowMemory) 0L else info.availMem
+    }
+
+    private fun earHandles(earCount: Int, workerLimit: Int?): List<OnnxModels> {
+        val wanted = earWorkerCount(earCount, cores, availableMemoryBytes(), workerLimit)
+        if (wanted == 1) return listOf(models)
+        models.warm(ModelTask.CLASSIFIER)
+        models.warm(ModelTask.DETECTOR)
+        synchronized(workerLock) {
+            while (workerModels.size < wanted - 1) {
+                val worker = models.newWorker((cores / MAX_EAR_WORKERS).coerceIn(1, 2))
+                try {
+                    worker.warm(ModelTask.CLASSIFIER)
+                    worker.warm(ModelTask.DETECTOR)
+                } catch (error: Exception) {
+                    Log.w("MaisagipScan", "Extra ear worker could not start", error)
+                    worker.close()
+                    break
+                } catch (error: OutOfMemoryError) {
+                    Log.w("MaisagipScan", "Extra ear worker ran out of memory", error)
+                    worker.close()
+                    break
+                }
+                workerModels += worker
+            }
+            return listOf(models) + workerModels.take(wanted - 1)
+        }
+    }
+
     fun warmUp() {
         ModelTask.entries.forEach { models.warm(it) }
     }
 
     fun releaseModels() {
+        synchronized(workerLock) {
+            workerModels.forEach { it.close() }
+            workerModels.clear()
+        }
         models.close()
     }
 
@@ -37,6 +97,9 @@ class InspectionPipeline(
         mode: InspectionMode = InspectionMode.WithoutHusk,
         onEarsFound: (List<EarSlot>) -> Unit = {},
         onEarInspected: (completed: Int, total: Int, finding: EarFinding) -> Unit = { _, _, _ -> },
+        stageTimer: StageTimer? = null,
+        workerLimit: Int? = null,
+        isCancelled: () -> Boolean = { false },
     ): List<EarFinding> {
         require(files.isNotEmpty()) { "Select at least one photo." }
         require(confidenceThreshold in 0.50f..0.80f) { "Confidence must be between 0.50 and 0.80." }
@@ -44,8 +107,16 @@ class InspectionPipeline(
         if (mode == InspectionMode.HuskIntact) {
             require(files.size == 1) { "Intact-husk screening uses one tray photo." }
         }
-        return if (files.size == 1) inspectSegmentedPhoto(files.single(), confidenceThreshold, mode, onEarsFound, onEarInspected)
-        else inspectViews(files, confidenceThreshold)
+        this.stageTimer = stageTimer
+        try {
+            return if (files.size == 1) {
+                inspectSegmentedPhoto(files.single(), confidenceThreshold, mode, onEarsFound, onEarInspected, workerLimit, isCancelled)
+            } else {
+                inspectViews(files, confidenceThreshold)
+            }
+        } finally {
+            this.stageTimer = null
+        }
     }
 
     private fun inspectSegmentedPhoto(
@@ -54,10 +125,12 @@ class InspectionPipeline(
         mode: InspectionMode,
         onEarsFound: (List<EarSlot>) -> Unit,
         onEarInspected: (completed: Int, total: Int, finding: EarFinding) -> Unit,
+        workerLimit: Int?,
+        isCancelled: () -> Boolean,
     ): List<EarFinding> {
         val image = ImagePreprocessor.decode(file)
         val prepared = ImagePreprocessor.letterbox(image)
-        val outputs = models.run(ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
+        val outputs = runModel(models, ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
         require(outputs.size >= 2) { "The ear segmentation model returned incomplete outputs." }
         val ears = YoloPostprocessor.segments(
             output = outputs[0],
@@ -89,24 +162,37 @@ class InspectionPipeline(
             ScaleMarker.detect(image, covered)
         } else null
 
-        val findings = mutableListOf<EarFinding>()
-        ordered.forEachIndexed { index, ear ->
-            val bounds = ear.bounds
-            val touchesEdge = bounds.x0 <= 0f || bounds.y0 <= 0f || bounds.x1 >= image.width || bounds.y1 >= image.height
-            val geometry = ear.lengthPx?.let { EarGeometry(it, touchesEdge) }
-            val size = sizeProvider.measure(mode, geometry, scale)
-            val completedFinding = if (mode == InspectionMode.HuskIntact) {
-                notGradableFinding(ear, index + 1, image, mode, size)
-            } else {
-                gradedFinding(ear, index + 1, image, confidenceThreshold, mode, size)
+        val handles = earHandles(ordered.size, workerLimit)
+        val sectionStartedAt = System.nanoTime()
+        try {
+            return mapInParallel(
+                items = ordered,
+                handles = handles,
+                isCancelled = isCancelled,
+                onResult = onEarInspected,
+            ) { handle, index, ear ->
+                val startedAt = System.nanoTime()
+                try {
+                    val bounds = ear.bounds
+                    val touchesEdge = bounds.x0 <= 0f || bounds.y0 <= 0f || bounds.x1 >= image.width || bounds.y1 >= image.height
+                    val geometry = ear.lengthPx?.let { EarGeometry(it, touchesEdge) }
+                    val size = sizeProvider.measure(mode, geometry, scale)
+                    if (mode == InspectionMode.HuskIntact) {
+                        notGradableFinding(ear, index + 1, image, mode, size)
+                    } else {
+                        gradedFinding(handle, ear, index + 1, image, confidenceThreshold, mode, size)
+                    }
+                } finally {
+                    stageTimer?.addEarBusy(System.nanoTime() - startedAt)
+                }
             }
-            findings += completedFinding
-            onEarInspected(findings.size, ordered.size, completedFinding)
+        } finally {
+            stageTimer?.recordEarSection(System.nanoTime() - sectionStartedAt, handles.size)
         }
-        return findings
     }
 
     private fun gradedFinding(
+        handle: OnnxModels,
         ear: LocatedEar,
         number: Int,
         image: RgbImage,
@@ -115,7 +201,7 @@ class InspectionPipeline(
         size: SizeReading,
     ): EarFinding {
         val bounds = ear.bounds
-        val analyzed = analyzeView(ear.crop, confidenceThreshold)
+        val analyzed = analyzeView(handle, ear.crop, confidenceThreshold)
         val originalTraits = TraitEstimator.estimate(image, listOf(Detection("corn_ear", ear.confidence, bounds)))
         val view = analyzed.copy(traits = analyzed.traits.copy(earSize = originalTraits.earSize, earSizeFraction = originalTraits.earSizeFraction))
         val merged = ViewMerger.merge(listOf(view), confidenceThreshold)
@@ -182,12 +268,12 @@ class InspectionPipeline(
         val views = files.map { file ->
             val image = ImagePreprocessor.decode(file)
             val prepared = ImagePreprocessor.letterbox(image)
-            val outputs = models.run(ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
+            val outputs = runModel(models, ModelTask.SEGMENTER, prepared.tensor, longArrayOf(1, 3, 640, 640)).values.toList()
             require(outputs.size >= 2) { "The ear segmentation model returned incomplete outputs." }
             val ears = YoloPostprocessor.segments(outputs[0], outputs[1], prepared, models.classNames(ModelTask.SEGMENTER)).take(2).toList()
             if (ears.isEmpty()) throw NoEarsFoundException()
             require(ears.size == 1) { "Multiple ears were detected in a multi-view photo. Use one tray photo for a batch, or select views of one ear." }
-            analyzeView(image, confidenceThreshold)
+            analyzeView(models, image, confidenceThreshold)
         }
         val confidentPredictions = views.mapIndexed { index, view ->
             ViewPredictionSummary(index + 1, view.variety.className, view.variety.confidence)
@@ -204,16 +290,16 @@ class InspectionPipeline(
         ))
     }
 
-    private fun analyzeView(image: RgbImage, confidenceThreshold: Float): AnalyzedView {
-        val classPrediction = classify(image)
+    private fun analyzeView(handle: OnnxModels, image: RgbImage, confidenceThreshold: Float): AnalyzedView {
+        val classPrediction = classify(handle, image)
         val prepared = ImagePreprocessor.letterbox(image)
-        val outputs = models.run(ModelTask.DETECTOR, prepared.tensor, longArrayOf(1, 3, 640, 640))
+        val outputs = runModel(handle, ModelTask.DETECTOR, prepared.tensor, longArrayOf(1, 3, 640, 640))
         val detectorOutput = outputs.values.firstOrNull()
             ?: error("The defect detector returned no output.")
         var detections = YoloPostprocessor.detections(
             output = detectorOutput,
             input = prepared,
-            classNames = models.classNames(ModelTask.DETECTOR),
+            classNames = handle.classNames(ModelTask.DETECTOR),
             confidenceThreshold = confidenceThreshold,
         )
         if (detections.none { it.className == "corn_ear" }) {
@@ -227,16 +313,16 @@ class InspectionPipeline(
         )
     }
 
-    private fun classify(image: RgbImage): VarietyPrediction {
+    private fun classify(handle: OnnxModels, image: RgbImage): VarietyPrediction {
         val input = ImagePreprocessor.classifierInput(image)
-        val output = models.run(ModelTask.CLASSIFIER, input, longArrayOf(1, 3, 448, 448)).values.firstOrNull()
+        val output = runModel(handle, ModelTask.CLASSIFIER, input, longArrayOf(1, 3, 448, 448)).values.firstOrNull()
             ?: error("The variety classifier returned no output.")
         require(output.values.size == 2) { "The variety classifier must return two logits." }
         require(output.values.all { it.isFinite() }) { "The classifier returned invalid scores." }
         val maxLogit = output.values.maxOrNull() ?: error("The variety classifier returned no logits.")
         val probabilities = output.values.map { exp(it - maxLogit) }
         val total = probabilities.sum()
-        val classNames = models.classNames(ModelTask.CLASSIFIER)
+        val classNames = handle.classNames(ModelTask.CLASSIFIER)
         require(classNames.size == 2) { "The classifier class metadata is invalid." }
         val index = probabilities.indices.maxBy { probabilities[it] }
         val confidence = round((probabilities[index] / total) * 10_000f) / 10_000f
