@@ -117,9 +117,10 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val showAppChrome = route != "welcome"
     val showTopBar = showAppChrome && route != "camera" && route.isNotEmpty()
     val greeting = remember {
-        when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-            in 4..11 -> "Good morning"
-            in 12..17 -> "Good afternoon"
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        when {
+            hour < 12 -> "Good morning"
+            hour < 18 -> "Good afternoon"
             else -> "Good evening"
         }
     }
