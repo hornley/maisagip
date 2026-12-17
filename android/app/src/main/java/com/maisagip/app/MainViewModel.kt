@@ -26,10 +26,14 @@ import kotlinx.coroutines.withContext
 sealed interface InspectionUiState {
     data object Idle : InspectionUiState
     data object Running : InspectionUiState
+    data class Processing(val completed: Int, val total: Int, val findings: List<com.maisagip.app.inference.EarFinding>) : InspectionUiState
     data class Saved(val results: List<EarResultEntity>) : InspectionUiState
     data class NeedsReview(val predictions: List<ViewPredictionSummary>, val message: String) : InspectionUiState
     data class Failed(val message: String) : InspectionUiState
 }
+
+private val InspectionUiState.isInProgress: Boolean
+    get() = this == InspectionUiState.Running || this is InspectionUiState.Processing
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as MaisagipApplication
@@ -40,6 +44,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         SharingStarted.WhileSubscribed(5_000),
         null,
     )
+    private val _hasContinuedAsGuest = MutableStateFlow(preferences.getBoolean(KEY_CONTINUED_AS_GUEST, false))
+    val hasContinuedAsGuest: StateFlow<Boolean> = _hasContinuedAsGuest.asStateFlow()
     val archivedHarvests: StateFlow<List<HarvestEntity>> = app.harvestRepository.archivedHarvests.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
@@ -71,6 +77,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.edit { putFloat(KEY_CONFIDENCE, safeValue) }
     }
 
+    fun continueAsGuest() {
+        preferences.edit { putBoolean(KEY_CONTINUED_AS_GUEST, true) }
+        _hasContinuedAsGuest.value = true
+    }
+
     private val _mediaBusy = MutableStateFlow(false)
     val mediaBusy = _mediaBusy.asStateFlow()
     private var harvestBusy = false
@@ -93,7 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun mutateMedia(operation: () -> Unit) = viewModelScope.launch {
-        if (_mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
+        if (_mediaBusy.value || _inspectionState.value.isInProgress) return@launch
         _mediaBusy.value = true
         try {
             _stagedFiles.value = withContext(Dispatchers.IO) {
@@ -126,7 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rolloverAndStartNext() = viewModelScope.launch {
-        if (harvestBusy || _mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress) return@launch
         harvestBusy = true
         _operationError.value = null
         try {
@@ -145,13 +156,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspect() = viewModelScope.launch {
-        if (harvestBusy || _mediaBusy.value || _inspectionState.value == InspectionUiState.Running) return@launch
+        if (harvestBusy || _mediaBusy.value || _inspectionState.value.isInProgress) return@launch
         _inspectionState.value = InspectionUiState.Running
         try {
             val files = withContext(Dispatchers.IO) { app.stagedMediaStore.currentFiles() }
             require(files.isNotEmpty()) { "Choose at least one photo." }
             val findings = withContext(Dispatchers.Default) {
-                app.inspectionPipeline.inspect(files, _confidenceThreshold.value)
+                app.inspectionPipeline.inspect(files, _confidenceThreshold.value) { completed, total, finding ->
+                    val previous = (_inspectionState.value as? InspectionUiState.Processing)?.findings.orEmpty()
+                    _inspectionState.value = InspectionUiState.Processing(completed, total, previous + finding)
+                }
             }
             val rows = withContext(Dispatchers.IO) {
                 val saved = app.harvestRepository.saveInspection(findings, files)
@@ -176,7 +190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearInspectionState() {
-        if (_inspectionState.value == InspectionUiState.Running) return
+        if (_inspectionState.value.isInProgress) return
         _inspectionState.value = InspectionUiState.Idle
     }
 
@@ -186,5 +200,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val KEY_CONFIDENCE = "confidence_threshold"
+        private const val KEY_CONTINUED_AS_GUEST = "continued_as_guest"
     }
 }
