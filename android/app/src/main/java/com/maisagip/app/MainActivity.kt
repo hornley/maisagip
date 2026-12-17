@@ -77,7 +77,6 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
-    val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
     val inspectionInProgress = inspectionState == InspectionUiState.Running || inspectionState is InspectionUiState.Processing
     var confirmRollover by remember { mutableStateOf(false) }
     var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
@@ -163,7 +162,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             )
         },
     ) { padding ->
-        NavHost(navController = navController, startDestination = if (hasContinuedAsGuest) "harvest" else "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
+        NavHost(navController = navController, startDestination = "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
             composable("welcome") {
                 WelcomeScreen(
                     onContinueAsGuest = {
