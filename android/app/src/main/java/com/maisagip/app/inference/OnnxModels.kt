@@ -61,6 +61,11 @@ class OnnxModels private constructor(
     }
 
     @Synchronized
+    fun warm(task: ModelTask) {
+        sessions.getOrPut(task) { openSession(task, specs.getValue(task)) }
+    }
+
+    @Synchronized
     fun release(task: ModelTask) {
         sessions.remove(task)?.close()
     }

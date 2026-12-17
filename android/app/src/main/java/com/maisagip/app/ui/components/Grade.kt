@@ -43,13 +43,17 @@ enum class GradeKind(val shortLabel: String, val longLabel: String) {
     ClassII("Class II", "Class II"),
     Reject("Reject", "Reject"),
     Review("Review", "Review needed"),
+    NotGradable("Not gradable", "Not gradable"),
     Unknown("Ungraded", "Ungraded"),
 }
 
 val GradeOrder = listOf(GradeKind.Extra, GradeKind.ClassI, GradeKind.ClassII, GradeKind.Reject, GradeKind.Review)
 
+fun GradeKind.needsPullOut(): Boolean = this == GradeKind.Reject || this == GradeKind.Review
+
 fun gradeKindOf(gradeKey: String, review: Boolean = false): GradeKind = when {
     review || gradeKey == "Review" -> GradeKind.Review
+    gradeKey == "NotGradable" -> GradeKind.NotGradable
     gradeKey == "ExtraClass" -> GradeKind.Extra
     gradeKey == "ClassI" -> GradeKind.ClassI
     gradeKey == "ClassII" -> GradeKind.ClassII
@@ -63,6 +67,7 @@ fun GradeKind.icon(): ImageVector = when (this) {
     GradeKind.ClassII -> MaisIcons.ClassII
     GradeKind.Reject -> MaisIcons.Reject
     GradeKind.Review -> MaisIcons.Review
+    GradeKind.NotGradable -> MaisIcons.Info
     GradeKind.Unknown -> MaisIcons.Unknown
 }
 
@@ -72,6 +77,7 @@ fun MaisColors.tone(kind: GradeKind): GradeTone = when (kind) {
     GradeKind.ClassII -> classII
     GradeKind.Reject -> reject
     GradeKind.Review -> review
+    GradeKind.NotGradable -> unknown
     GradeKind.Unknown -> unknown
 }
 

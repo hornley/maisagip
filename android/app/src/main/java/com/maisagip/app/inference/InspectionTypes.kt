@@ -46,8 +46,12 @@ data class EarFinding(
     val batchBox: Box? = null,
     val batchNumber: Int? = null,
     val detectionConfidence: Float? = null,
+    val inspectionMode: InspectionMode = InspectionMode.WithoutHusk,
+    val size: SizeReading = SizeReading.Unavailable,
 ) {
     fun toJson(): String = JSONObject().apply {
+        put("inspectionMode", inspectionMode.key)
+        put("size", size.toJson())
         batchBox?.let { put("batchBox", it.toJson()) }
         batchNumber?.let { put("batchNumber", it) }
         detectionConfidence?.let { put("detectionConfidence", it.toDouble()) }
@@ -121,9 +125,40 @@ data class EarFinding(
                 batchBox = value.optJSONObject("batchBox")?.toBox(),
                 batchNumber = if (value.has("batchNumber")) value.getInt("batchNumber") else null,
                 detectionConfidence = if (value.has("detectionConfidence")) value.getDouble("detectionConfidence").toFloat() else null,
+                inspectionMode = InspectionMode.fromKey(value.optString("inspectionMode")),
+                size = value.optJSONObject("size")?.toSizeReading() ?: SizeReading.Unavailable,
             )
         }
     }
+}
+
+internal fun SizeReading.toJson(): JSONObject = JSONObject().apply {
+    when (this@toJson) {
+        is SizeReading.Calibrated -> {
+            put("state", "calibrated")
+            put("class", size.name)
+            put("lengthCm", lengthCm.toDouble())
+            put("borderline", borderline)
+        }
+        is SizeReading.Approximate -> {
+            put("state", "approximate")
+            put("class", size.name)
+            put("lengthCm", lengthCm.toDouble())
+            put("borderline", borderline)
+        }
+        SizeReading.NotDetermined -> put("state", "notDetermined")
+        SizeReading.Unavailable -> put("state", "unavailable")
+    }
+}
+
+internal fun JSONObject.toSizeReading(): SizeReading {
+    val size = PnsSize.entries.firstOrNull { it.name == optString("class") }
+    return when (optString("state")) {
+        "calibrated" -> size?.let { SizeReading.Calibrated(it, getDouble("lengthCm").toFloat(), optBoolean("borderline")) }
+        "approximate" -> size?.let { SizeReading.Approximate(it, getDouble("lengthCm").toFloat(), optBoolean("borderline")) }
+        "notDetermined" -> SizeReading.NotDetermined
+        else -> null
+    } ?: SizeReading.Unavailable
 }
 
 internal fun Box.toJson() = JSONObject().apply {
