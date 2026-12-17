@@ -22,31 +22,37 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -58,13 +64,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maisagip.app.data.StagedMediaStore
+import com.maisagip.app.ui.components.BottomActionBar
+import com.maisagip.app.ui.components.CornEarIllustration
+import com.maisagip.app.ui.components.EarVariant
+import com.maisagip.app.ui.components.KernelLoader
+import com.maisagip.app.ui.components.LightSystemBarIcons
+import com.maisagip.app.ui.components.MaisCard
+import com.maisagip.app.ui.components.PrimaryButton
+import com.maisagip.app.ui.components.QuietButton
+import com.maisagip.app.ui.components.RoundIconButton
+import com.maisagip.app.ui.components.SectionTitle
+import com.maisagip.app.ui.components.SegmentedChips
+import com.maisagip.app.ui.components.drawKernel
+import com.maisagip.app.ui.components.isLargeText
+import com.maisagip.app.ui.icons.MaisIcons
+import com.maisagip.app.ui.preview.MaisPreviews
+import com.maisagip.app.ui.preview.PreviewSurface
+import com.maisagip.app.ui.theme.LocalReducedMotion
+import com.maisagip.app.ui.theme.MaisTheme
+import com.maisagip.app.ui.theme.PillShape
+import com.maisagip.app.ui.theme.SmallKernelShape
+import com.maisagip.app.ui.theme.maisTween
 import java.io.File
+
+private enum class InspectionMode(val label: String) { WithoutHusk("Without husk"), WithHusk("With husk") }
 
 @Composable
 fun MediaSelectionScreen(
@@ -75,79 +122,209 @@ fun MediaSelectionScreen(
     onCamera: () -> Unit,
     onStartInspection: () -> Unit,
 ) {
-    var withHusk by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(12)) { uris ->
         if (uris.isNotEmpty()) onChoosePhotos(uris)
     }
+    MediaSelectionContent(
+        files = files,
+        busy = busy,
+        onRemove = onRemove,
+        onCamera = onCamera,
+        onChoose = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+        onStartInspection = onStartInspection,
+    )
+}
 
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("Choose inspection mode", style = MaterialTheme.typography.headlineSmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = !withHusk, onClick = { withHusk = false }, enabled = !busy)
-            Column {
-                Text("Without husk", style = MaterialTheme.typography.titleMedium)
-                Text("Grade visible kernels and defects.", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = withHusk, onClick = { withHusk = true }, enabled = !busy)
-            Column {
-                Text("With husk", style = MaterialTheme.typography.titleMedium)
-                Text("External screening requires a validated husk model.", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (withHusk) {
-            Card {
-                Text("With-husk AI inspection is not available yet. The current model has not been validated for husks and cannot reliably rule out hidden defects. Please inspect these ears manually.", modifier = Modifier.padding(16.dp))
-            }
-        } else {
-        Text("Arrange ears in one layer with space between them. Use one photo for a tray, or several photos of the same ear for a multi-view inspection.", style = MaterialTheme.typography.bodyMedium)
-        HorizontalDivider()
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = onCamera,
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaSelectionContent(
+    files: List<File>,
+    busy: Boolean,
+    onRemove: (File) -> Unit,
+    onCamera: () -> Unit,
+    onChoose: () -> Unit,
+    onStartInspection: () -> Unit,
+) {
+    var withHusk by rememberSaveable { mutableStateOf(false) }
+    val colors = MaisTheme.colors
+    val large = isLargeText()
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SegmentedChips(
+                options = InspectionMode.entries,
+                selected = if (withHusk) InspectionMode.WithHusk else InspectionMode.WithoutHusk,
+                onSelect = { withHusk = it == InspectionMode.WithHusk },
+                label = { it.label },
                 enabled = !busy,
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-            ) { Text("Take a photo") }
-            OutlinedButton(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                enabled = !busy,
-                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
-            ) { Text("Choose photos") }
-        }
-
-        if (files.isNotEmpty()) {
-            Card {
-                Text(
-                    if (files.size == 1) "One photo · visible ears will be separated automatically"
-                    else "${files.size} photos · combined as views of one ear",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                )
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(files, key = { it.absolutePath }) { file ->
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Card(shape = RoundedCornerShape(12.dp)) {
-                            PrivatePhoto(file, "Selected corn photo", Modifier.size(96.dp))
+            )
+            Text(
+                if (withHusk) "External screening requires a validated husk model." else "Grade visible kernels and defects.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.inkMuted,
+            )
+            if (withHusk) {
+                MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(MaisIcons.Info, contentDescription = null, tint = colors.soil, modifier = Modifier.size(28.dp))
+                        Text(
+                            "With-husk AI inspection is not available yet. The current model has not been validated for husks and cannot reliably rule out hidden defects. Please inspect these ears manually.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.ink,
+                        )
+                    }
+                }
+            } else {
+                TrayGuide()
+                if (large) {
+                    SourceTile("Take a photo", MaisIcons.Camera, onCamera, !busy, Modifier.fillMaxWidth())
+                    SourceTile("Choose photos", MaisIcons.Gallery, onChoose, !busy, Modifier.fillMaxWidth())
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        SourceTile("Take a photo", MaisIcons.Camera, onCamera, !busy, Modifier.weight(1f))
+                        SourceTile("Choose photos", MaisIcons.Gallery, onChoose, !busy, Modifier.weight(1f))
+                    }
+                }
+                if (files.isNotEmpty()) {
+                    SectionTitle("Selected", eyebrow = true)
+                    Text(
+                        if (files.size == 1) "One photo · visible ears will be separated automatically"
+                        else "${files.size} photos · combined as views of one ear",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.ink,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        files.forEachIndexed { index, file ->
+                            PhotoThumb(file, index + 1, enabled = !busy, onRemove = { onRemove(file) }, size = if (large) 132 else 100)
                         }
-                        OutlinedButton(onClick = { onRemove(file) }, enabled = !busy) { Text("Remove") }
                     }
                 }
             }
         }
-
-        if (files.isNotEmpty()) {
-            Button(
-                onClick = onStartInspection,
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) { Text(if (busy) "Preparing photos" else "Start inspection") }
+        if (!withHusk) {
+            BottomActionBar {
+                Text(
+                    "Results describe visible surfaces only. Hidden or obstructed defects may not be detected.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkMuted,
+                )
+                if (files.isNotEmpty()) {
+                    PrimaryButton(
+                        text = if (busy) "Preparing photos" else if (files.size == 1) "Inspect tray photo" else "Inspect ${files.size} photos",
+                        onClick = onStartInspection,
+                        enabled = !busy,
+                        loading = busy,
+                        icon = MaisIcons.Harvest,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         }
-        Text("Results describe visible surfaces only. Hidden or obstructed defects may not be detected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun SourceTile(label: String, icon: ImageVector, onClick: () -> Unit, enabled: Boolean, modifier: Modifier) {
+    val colors = MaisTheme.colors
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = SmallKernelShape,
+        color = colors.surface,
+        contentColor = colors.ink,
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, colors.outline),
+        modifier = modifier.heightIn(min = 96.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Surface(shape = CircleShape, color = colors.kernelSoft, contentColor = colors.ink, modifier = Modifier.size(44.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp)) }
+            }
+            Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun TrayGuide() {
+    val colors = MaisTheme.colors
+    MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Canvas(
+                Modifier
+                    .size(width = 112.dp, height = 76.dp)
+                    .semantics { contentDescription = "Tray with three corn ears laid apart in one layer" },
+            ) {
+                val pad = 4.dp.toPx()
+                drawRoundRect(colors.soil.copy(alpha = 0.18f), Offset(pad, pad), Size(size.width - pad * 2, size.height - pad * 2), CornerRadius(14.dp.toPx()))
+                drawRoundRect(colors.soil, Offset(pad, pad), Size(size.width - pad * 2, size.height - pad * 2), CornerRadius(14.dp.toPx()), style = Stroke(2.dp.toPx()))
+                val earW = 16.dp.toPx()
+                val earH = size.height - 22.dp.toPx()
+                val spacing = (size.width - 3 * earW) / 4f
+                for (i in 0 until 3) {
+                    val x = spacing + i * (earW + spacing)
+                    val y = 11.dp.toPx()
+                    drawRoundRect(colors.kernelDeep, Offset(x, y), Size(earW, earH), CornerRadius(earW / 2f))
+                    val k = 4.dp.toPx()
+                    var ky = y + 4.dp.toPx()
+                    while (ky < y + earH - k * 1.6f) {
+                        drawKernel(Offset(x + 2.dp.toPx(), ky), Size(k, k * 1.1f), colors.kernel)
+                        drawKernel(Offset(x + earW - k - 2.dp.toPx(), ky), Size(k, k * 1.1f), colors.kernel)
+                        ky += k * 1.35f
+                    }
+                    val leaf = Path().apply {
+                        moveTo(x + earW / 2f, y + earH + 4.dp.toPx())
+                        lineTo(x - 2.dp.toPx(), y + earH - 10.dp.toPx())
+                        lineTo(x + earW + 2.dp.toPx(), y + earH - 10.dp.toPx())
+                        close()
+                    }
+                    drawPath(leaf, colors.huskLeaf)
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Lay out the tray", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                Text(
+                    "One layer, with space between ears. Several photos of the same ear are combined as views of one ear.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.inkMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoThumb(file: File, number: Int, enabled: Boolean, onRemove: () -> Unit, size: Int) {
+    val colors = MaisTheme.colors
+    Box(Modifier.size((size + 12).dp)) {
+        Box(
+            Modifier
+                .padding(top = 12.dp, end = 12.dp)
+                .size(size.dp)
+                .clip(SmallKernelShape)
+                .background(colors.surfaceHigh),
+        ) {
+            PrivatePhoto(file, "Selected corn photo $number", Modifier.fillMaxSize(), ContentScale.Crop)
+        }
+        Surface(
+            onClick = onRemove,
+            enabled = enabled,
+            shape = CircleShape,
+            color = Color.Transparent,
+            modifier = Modifier.align(Alignment.TopEnd).size(48.dp).semantics { role = Role.Button },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Surface(shape = CircleShape, color = colors.ink, contentColor = colors.background, modifier = Modifier.size(28.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(MaisIcons.Close, contentDescription = "Remove photo $number", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
     }
 }
@@ -191,15 +368,15 @@ fun CameraCaptureScreen(
 
     BackHandler(enabled = capturing) {}
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(onClick = onBack, enabled = !capturing) { Text("Back") }
-        if (permissionGranted) {
-            Text("Without husk · batch tray", style = MaterialTheme.typography.titleMedium)
-            Text("Keep the whole tray in view and leave space between ears.", style = MaterialTheme.typography.bodyMedium)
+    if (permissionGranted) {
+        LightSystemBarIcons()
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
             CameraPreview(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 onError = { error = it },
                 busy = capturing,
+                onBack = onBack,
+                error = error,
                 onCaptureReady = { capture ->
                     capturing = true
                     error = null
@@ -242,16 +419,44 @@ fun CameraCaptureScreen(
                     }
                 },
             )
-        } else {
-            Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Allow camera access to take a photo.")
-                Button(onClick = { permissionRequest.launch(Manifest.permission.CAMERA) }) { Text("Allow camera") }
-                OutlinedButton(onClick = {
-                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
-                }) { Text("Open settings") }
+        }
+    } else {
+        CameraPermissionContent(
+            error = error,
+            capturing = capturing,
+            onBack = onBack,
+            onAllow = { permissionRequest.launch(Manifest.permission.CAMERA) },
+            onOpenSettings = {
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri()))
+            },
+        )
+    }
+}
+
+@Composable
+private fun CameraPermissionContent(error: String?, capturing: Boolean, onBack: () -> Unit, onAllow: () -> Unit, onOpenSettings: () -> Unit) {
+    val colors = MaisTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.fillMaxWidth()) { RoundIconButton(MaisIcons.Back, "Back", onBack, enabled = !capturing) }
+        Box(contentAlignment = Alignment.BottomEnd) {
+            CornEarIllustration("Corn ear illustration", Modifier.size(width = 108.dp, height = 144.dp), variant = EarVariant.Mark)
+            Surface(shape = CircleShape, color = colors.kernel, contentColor = colors.onKernel, modifier = Modifier.size(44.dp)) {
+                Box(contentAlignment = Alignment.Center) { Icon(MaisIcons.Camera, contentDescription = null) }
             }
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Text("Allow camera access to photograph your tray.", style = MaterialTheme.typography.titleLarge, color = colors.ink, textAlign = TextAlign.Center)
+        PrimaryButton("Allow camera", onAllow, Modifier.fillMaxWidth(), icon = MaisIcons.Camera)
+        QuietButton("Open settings", onOpenSettings, Modifier.fillMaxWidth())
+        error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center) }
     }
 }
 
@@ -261,6 +466,8 @@ private fun CameraPreview(
     onError: (String) -> Unit,
     onCaptureReady: (ImageCapture) -> Unit,
     busy: Boolean,
+    onBack: () -> Unit,
+    error: String?,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -300,18 +507,131 @@ private fun CameraPreview(
         }
     }
 
+    val colors = MaisTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(busy) {
+        if (busy) {
+            flash.snapTo(0.3f)
+            flash.animateTo(0f, tween(120))
+        }
+    }
     Box(modifier) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 80.dp).border(2.dp, Color.White.copy(alpha = 0.75f), RoundedCornerShape(20.dp)))
-        if (camera?.cameraInfo?.hasFlashUnit() == true) {
-            OutlinedButton(onClick = { torchOn = !torchOn; camera?.cameraControl?.enableTorch(torchOn) }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                Text(if (torchOn) "Flash on" else "Flash off")
+        ViewfinderBrackets(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(start = 32.dp, end = 32.dp, top = 96.dp, bottom = 220.dp))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = flash.value }.background(Color.White))
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoundIconButton(MaisIcons.Back, "Back", onBack, enabled = !busy, container = colors.hero.copy(alpha = 0.8f), content = colors.onHero)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Surface(shape = PillShape, color = colors.hero.copy(alpha = 0.8f), contentColor = colors.onHero) {
+                        Text("Without husk · tray", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    }
+                }
+                if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                    RoundIconButton(
+                        if (torchOn) MaisIcons.FlashOn else MaisIcons.FlashOff,
+                        if (torchOn) "Flash on" else "Flash off",
+                        { torchOn = !torchOn; camera?.cameraControl?.enableTorch(torchOn) },
+                        container = if (torchOn) colors.kernel else colors.hero.copy(alpha = 0.8f),
+                        content = if (torchOn) colors.onKernel else colors.onHero,
+                    )
+                } else {
+                    Box(Modifier.size(48.dp))
+                }
+            }
+            Box(Modifier.weight(1f))
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (error != null) {
+                    Surface(shape = PillShape, color = colors.errorContainer, contentColor = colors.onErrorContainer) {
+                        Text(error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                } else {
+                    Surface(shape = PillShape, color = colors.hero.copy(alpha = 0.8f), contentColor = colors.onHero) {
+                        Text("Keep the whole tray in view", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    }
+                }
+                ShutterButton(
+                    enabled = capture != null && !busy,
+                    busy = busy,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        capture?.let(onCaptureReady)
+                    },
+                )
             }
         }
-        Button(
-            onClick = { capture?.let(onCaptureReady) },
-            enabled = capture != null && !busy,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp),
-        ) { Text("Capture") }
     }
+}
+
+@Composable
+private fun ViewfinderBrackets(modifier: Modifier) {
+    val gold = MaisTheme.colors.kernel
+    Canvas(modifier) {
+        val arm = 28.dp.toPx()
+        val stroke = 4.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val corners = listOf(
+            listOf(Offset(0f, arm), Offset(0f, 0f), Offset(arm, 0f)),
+            listOf(Offset(w - arm, 0f), Offset(w, 0f), Offset(w, arm)),
+            listOf(Offset(0f, h - arm), Offset(0f, h), Offset(arm, h)),
+            listOf(Offset(w - arm, h), Offset(w, h), Offset(w, h - arm)),
+        )
+        corners.forEach { points ->
+            val path = Path().apply {
+                moveTo(points[0].x, points[0].y)
+                lineTo(points[1].x, points[1].y)
+                lineTo(points[2].x, points[2].y)
+            }
+            drawPath(path, gold, style = Stroke(stroke, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+private fun ShutterButton(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val colors = MaisTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed && !LocalReducedMotion.current) 0.92f else 1f, maisTween(150), label = "shutter")
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = Color.Transparent,
+        interactionSource = interaction,
+        modifier = Modifier
+            .size(76.dp)
+            .scale(scale)
+            .border(4.dp, Color.White, CircleShape)
+            .semantics { contentDescription = "Take photo" },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Surface(shape = CircleShape, color = if (enabled || busy) colors.kernel else colors.kernel.copy(alpha = 0.5f), modifier = Modifier.size(60.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (busy) KernelLoader(count = 3, color = colors.onKernel, track = colors.onKernel.copy(alpha = 0.3f))
+                }
+            }
+        }
+    }
+}
+
+@MaisPreviews
+@Composable
+private fun MediaSelectionPreview() = PreviewSurface {
+    MediaSelectionContent(
+        files = listOf(File("/preview/a.jpg"), File("/preview/b.jpg")),
+        busy = false,
+        onRemove = {},
+        onCamera = {},
+        onChoose = {},
+        onStartInspection = {},
+    )
+}
+
+@MaisPreviews
+@Composable
+private fun CameraPermissionPreview() = PreviewSurface {
+    CameraPermissionContent(error = null, capturing = false, onBack = {}, onAllow = {}, onOpenSettings = {})
 }

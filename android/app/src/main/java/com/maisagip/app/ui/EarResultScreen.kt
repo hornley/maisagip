@@ -1,104 +1,200 @@
 package com.maisagip.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.maisagip.app.data.EarResultEntity
 import com.maisagip.app.inference.EarFinding
+import com.maisagip.app.ui.components.BadgeSize
+import com.maisagip.app.ui.components.BottomActionBar
+import com.maisagip.app.ui.components.BulletRow
+import com.maisagip.app.ui.components.ChecklistRow
+import com.maisagip.app.ui.components.CornEarIllustration
+import com.maisagip.app.ui.components.EarVariant
+import com.maisagip.app.ui.components.GradeBadge
+import com.maisagip.app.ui.components.GradeKind
+import com.maisagip.app.ui.components.InfoChip
+import com.maisagip.app.ui.components.LinearGauge
+import com.maisagip.app.ui.components.MaisCard
+import com.maisagip.app.ui.components.PrimaryButton
+import com.maisagip.app.ui.components.RadialGauge
+import com.maisagip.app.ui.components.SectionTitle
+import com.maisagip.app.ui.components.gradeKindOf
+import com.maisagip.app.ui.components.isLargeText
+import com.maisagip.app.ui.icons.MaisIcons
+import com.maisagip.app.ui.preview.MaisPreviews
+import com.maisagip.app.ui.preview.PreviewData
+import com.maisagip.app.ui.preview.PreviewSurface
+import com.maisagip.app.ui.theme.KernelShape
+import com.maisagip.app.ui.theme.MaisTheme
 import java.io.File
 import java.util.Locale
 
 @Composable
 fun EarResultScreen(result: EarResultEntity, onInspectMore: () -> Unit) {
+    val colors = MaisTheme.colors
     val finding = remember(result.detailJson) { runCatching { EarFinding.fromJson(result.detailJson) }.getOrNull() }
     if (finding == null) {
-        Text("This result could not be read. Inspect the ear again.", modifier = Modifier.padding(20.dp))
+        Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            CornEarIllustration("No readable result", Modifier.size(width = 90.dp, height = 120.dp), variant = EarVariant.Unknown)
+            Text("This result could not be read. Inspect the ear again.", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+        }
         return
     }
-    val preview = File(result.imageDirectory, finding.previewFileName)
-    LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                finding.batchNumber?.let { Text("Corn ${it.toString().padStart(2, '0')}", style = MaterialTheme.typography.labelLarge) }
-                Text(finding.gradeLabel, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                Text(varietyName(finding.varietyClass), style = MaterialTheme.typography.titleLarge)
-                if (finding.needsReinspection) {
-                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
-                        Text("Review this result", modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+    EarResultContent(finding, File(result.imageDirectory, finding.previewFileName), onInspectMore)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EarResultContent(finding: EarFinding, preview: File, onInspectMore: () -> Unit) {
+    val colors = MaisTheme.colors
+    val kind = gradeKindOf(finding.gradeKey)
+    val large = isLargeText()
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val eyebrow = listOfNotNull(finding.batchNumber?.let { "Corn ${it.toString().padStart(2, '0')}" }, varietyName(finding.varietyClass)).joinToString(" · ")
+                    SectionTitle(eyebrow, eyebrow = true)
+                    GradeBadge(kind, label = finding.gradeLabel, size = BadgeSize.Hero, shimmer = kind == GradeKind.Extra, settle = true)
+                    if (finding.needsReinspection) GradeBadge(GradeKind.Review, label = "Review this result")
+                }
+            }
+            if (finding.reviewReasons.isNotEmpty()) {
+                item {
+                    MaisCard(color = colors.review.container, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Icon(MaisIcons.Alert, contentDescription = null, tint = colors.review.ink, modifier = Modifier.size(24.dp))
+                            Text(finding.reviewReasons.joinToString(" "), style = MaterialTheme.typography.bodyLarge, color = colors.review.ink)
+                        }
                     }
                 }
             }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                PrivatePhoto(preview, "Annotated corn ear inspection", Modifier.fillMaxWidth().height(260.dp))
-            }
-        }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Metric("Defect coverage", percent(finding.defectCoverage))
-                Metric("Kernel completeness", percent(finding.kernelCompleteness))
-                Metric("Ear size", finding.earSize.replaceFirstChar { it.uppercase() })
-            }
-        }
-        finding.detectionConfidence?.let { confidence -> item { Text("Ear detection confidence: ${percent(confidence)}", style = MaterialTheme.typography.bodySmall) } }
-        item { Text("Detected defects", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-        if (finding.defects.isEmpty()) {
-            item { Text("No supported defects detected", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        } else {
-            items(finding.defects, key = { it.className }) { defect ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${defect.className.replace('_', ' ')} · ${defect.count}")
-                    Text(percent(defect.coverage))
+            item {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .clip(KernelShape)
+                        .background(colors.surfaceHigh),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CornEarIllustration(null, Modifier.size(width = 60.dp, height = 80.dp), variant = EarVariant.Mark)
+                    PrivatePhoto(preview, "Annotated corn ear inspection", Modifier.fillMaxSize())
                 }
             }
+            item {
+                val gauges: @Composable (Modifier) -> Unit = { cellModifier ->
+                    MaisCard(modifier = cellModifier) {
+                        RadialGauge(
+                            value = finding.kernelCompleteness,
+                            label = "Kernel completeness",
+                            valueText = percent(finding.kernelCompleteness),
+                            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                        )
+                    }
+                }
+                val linear: @Composable (Modifier) -> Unit = { cellModifier ->
+                    MaisCard(modifier = cellModifier) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            LinearGauge(finding.defectCoverage, "Defect coverage", percent(finding.defectCoverage))
+                            Text("Ear size", style = MaterialTheme.typography.labelMedium, color = colors.inkMuted)
+                            InfoChip(finding.earSize.replaceFirstChar { it.uppercase() }, icon = MaisIcons.Harvest, container = colors.kernelSoft)
+                        }
+                    }
+                }
+                if (large) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        gauges(Modifier.fillMaxWidth())
+                        linear(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        gauges(Modifier.weight(1f))
+                        linear(Modifier.weight(1f))
+                    }
+                }
+            }
+            finding.detectionConfidence?.let { confidence ->
+                item { Text("Ear detection confidence: ${percent(confidence)}", style = MaterialTheme.typography.bodyMedium, color = colors.inkMuted) }
+            }
+            item { SectionTitle("Defects") }
+            item {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (finding.defects.isEmpty()) {
+                        InfoChip("No supported defects detected", icon = MaisIcons.Check, container = colors.extra.container, content = colors.extra.ink)
+                    } else {
+                        finding.defects.forEach { defect ->
+                            InfoChip(
+                                "${defect.className.replace('_', ' ').replaceFirstChar { it.uppercase() }} · ${defect.count} · ${percent(defect.coverage)}",
+                                icon = MaisIcons.Alert,
+                                container = colors.classII.container,
+                                content = colors.classII.ink,
+                            )
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("Why this grade") }
+            items(finding.gradeReasons) { reason -> BulletRow(reason) }
+            item { SectionTitle("Use") }
+            item {
+                MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(finding.utilization.replace('_', ' ').replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                        Text(finding.utilizationReason, style = MaterialTheme.typography.bodyLarge, color = colors.inkMuted)
+                    }
+                }
+            }
+            if (finding.recommendations.isNotEmpty()) {
+                item { SectionTitle("Recommendations") }
+                items(finding.recommendations) { option -> ChecklistRow(option.label) }
+            }
+            item {
+                Text("Visual findings do not determine food safety.", style = MaterialTheme.typography.bodySmall, color = colors.inkMuted)
+            }
         }
-        item { Text("Grade", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-        items(finding.gradeReasons) { reason -> Text(reason, style = MaterialTheme.typography.bodyMedium) }
-        item { Text("Utilization", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-        item {
-            Text("${finding.utilization.replace('_', ' ')} · ${finding.utilizationReason}", style = MaterialTheme.typography.bodyMedium)
+        BottomActionBar {
+            PrimaryButton("Inspect more", onInspectMore, Modifier.fillMaxWidth(), icon = MaisIcons.Camera)
         }
-        if (finding.recommendations.isNotEmpty()) {
-            item { Text("Recommendations", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-            items(finding.recommendations) { option -> Text(option.label, style = MaterialTheme.typography.bodyMedium) }
-        }
-        if (finding.reviewReasons.isNotEmpty()) {
-            item { Text(finding.reviewReasons.joinToString(" "), color = MaterialTheme.colorScheme.error) }
-        }
-        item {
-            Text("Visual findings do not determine food safety.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item {
-            Button(onClick = onInspectMore, modifier = Modifier.fillMaxWidth()) { Text("Inspect more") }
-        }
-    }
-}
-
-@Composable
-private fun Metric(label: String, value: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
 private fun percent(value: Float) = String.format(Locale.ROOT, "%.1f%%", value * 100)
+
+@MaisPreviews
+@Composable
+private fun EarResultPreview() = PreviewSurface {
+    EarResultContent(PreviewData.finding(0), File("/preview/ear.jpg"), onInspectMore = {})
+}
+
+@MaisPreviews
+@Composable
+private fun EarResultReviewPreview() = PreviewSurface {
+    EarResultContent(PreviewData.finding(2), File("/preview/ear.jpg"), onInspectMore = {})
+}
