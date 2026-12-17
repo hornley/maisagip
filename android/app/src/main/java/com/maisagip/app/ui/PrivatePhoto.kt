@@ -19,7 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun PrivatePhoto(file: File, description: String, modifier: Modifier = Modifier) {
+fun PrivatePhoto(file: File, description: String, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit) {
     var bitmap by remember(file.absolutePath) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(file.absolutePath) {
         bitmap = withContext(Dispatchers.IO) {
@@ -31,7 +31,7 @@ fun PrivatePhoto(file: File, description: String, modifier: Modifier = Modifier)
             Image(
                 bitmap = image.asImageBitmap(),
                 contentDescription = description,
-                contentScale = ContentScale.Fit,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),
             )
         }

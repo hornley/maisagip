@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,13 +22,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,11 +47,31 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maisagip.app.data.EarResultEntity
 import com.maisagip.app.inference.EarFinding
+import com.maisagip.app.ui.components.CornEarIllustration
+import com.maisagip.app.ui.components.EarVariant
+import com.maisagip.app.ui.components.GradeBadge
+import com.maisagip.app.ui.components.GradeKind
+import com.maisagip.app.ui.components.GradeOrder
+import com.maisagip.app.ui.components.KernelLoader
+import com.maisagip.app.ui.components.MaisCard
+import com.maisagip.app.ui.components.MilestoneBanner
+import com.maisagip.app.ui.components.SectionTitle
+import com.maisagip.app.ui.components.StatTile
+import com.maisagip.app.ui.components.gradeKindOf
+import com.maisagip.app.ui.components.icon
+import com.maisagip.app.ui.components.isLargeText
+import com.maisagip.app.ui.components.tone
+import com.maisagip.app.ui.icons.MaisIcons
+import com.maisagip.app.ui.preview.MaisPreviews
+import com.maisagip.app.ui.preview.PreviewData
+import com.maisagip.app.ui.preview.PreviewSurface
+import com.maisagip.app.ui.theme.MaisTheme
+import com.maisagip.app.ui.theme.SmallKernelShape
+import com.maisagip.app.ui.theme.enterOnce
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,7 +84,13 @@ private sealed interface PhotoState {
 }
 
 @Composable
-fun BatchResultScreen(results: List<EarResultEntity>, onOpenResult: (EarResultEntity) -> Unit) {
+fun BatchResultScreen(
+    results: List<EarResultEntity>,
+    onOpenResult: (EarResultEntity) -> Unit,
+    harvestEarCount: Int? = null,
+    fresh: Boolean = false,
+    onDismissFresh: () -> Unit = {},
+) {
     val ordered = remember(results) {
         results.mapNotNull { row -> runCatching { BatchItem(row, EarFinding.fromJson(row.detailJson)) }.getOrNull() }
             .sortedBy { it.finding.batchNumber ?: Int.MAX_VALUE }
@@ -84,33 +109,49 @@ fun BatchResultScreen(results: List<EarResultEntity>, onOpenResult: (EarResultEn
             if (image == null) PhotoState.Unavailable else PhotoState.Ready(image)
         }
     }
+    val colors = MaisTheme.colors
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Batch inspection result", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            results.firstOrNull()?.let {
-                Text(dateLabel(it.inspectedAtMillis) + " · Without husk", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                results.firstOrNull()?.let {
+                    Text(dateLabel(it.inspectedAtMillis) + " · Without husk", style = MaterialTheme.typography.bodyMedium, color = colors.soil)
+                }
+                Text(
+                    "${results.size} ${if (results.size == 1) "ear" else "ears"} found",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.ink,
+                )
             }
+        }
+        if (fresh) {
+            item { MilestoneBanner(earsInBatch = results.size, harvestTotal = harvestEarCount, onDismiss = onDismissFresh) }
         }
         item {
             when (val current = photo) {
-                PhotoState.Loading -> Box(Modifier.fillMaxWidth().heightIn(min = 220.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                PhotoState.Unavailable -> Card {
-                    Text("Batch photo unavailable. You can still open the individual results below.", modifier = Modifier.padding(20.dp))
+                PhotoState.Loading -> Box(Modifier.fillMaxWidth().heightIn(min = 220.dp), contentAlignment = Alignment.Center) { KernelLoader() }
+                PhotoState.Unavailable -> MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CornEarIllustration(null, Modifier.size(width = 36.dp, height = 48.dp), variant = EarVariant.Mark)
+                        Text("Batch photo unavailable. You can still open the individual results below.", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                    }
                 }
                 is PhotoState.Ready -> BatchPhoto(current.bitmap, ordered, onOpenResult)
             }
         }
+        item { GradeLegend() }
         item { BatchSummary(ordered, results.size) }
         item {
-            Text("Individual results", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Tap an ear for details. Results describe visible surfaces only.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(top = 8.dp)) {
+                SectionTitle("Individual results")
+                Text("Tap an ear for details. Results describe visible surfaces only.", style = MaterialTheme.typography.bodyMedium, color = colors.inkMuted)
+            }
         }
-        items(ordered, key = { it.row.id }) { item -> BatchResultRow(item, onOpenResult) }
-        if (ordered.size != results.size) item { Text("Some saved results could not be read.", color = MaterialTheme.colorScheme.error) }
+        itemsIndexed(ordered, key = { _, item -> item.row.id }) { index, item -> BatchResultRow(item, onOpenResult, Modifier.enterOnce(index)) }
+        if (ordered.size != results.size) item { Text("Some saved results could not be read.", color = colors.error, style = MaterialTheme.typography.bodyLarge) }
     }
 }
 
@@ -183,7 +224,7 @@ private fun BatchPhoto(image: Bitmap, items: List<BatchItem>, onOpenResult: (Ear
                 }
             }
         }
-        Text("Pinch to zoom · tap an outlined ear for details", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Pinch to zoom · tap an outlined ear for details", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -196,47 +237,71 @@ internal fun photoRect(width: Float, height: Float, imageWidth: Int, imageHeight
     return Rect(left, top, left + drawnWidth, top + drawnHeight)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BatchSummary(items: List<BatchItem>, total: Int) {
-    val groups = listOf("ExtraClass" to "Extra", "ClassI" to "Class I", "ClassII" to "Class II", "Reject" to "Reject", "Review" to "Review")
-    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Batch summary", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("$total ${if (total == 1) "ear" else "ears"}", style = MaterialTheme.typography.bodyMedium)
-            }
-            groups.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { (key, label) ->
-                        val count = items.count { if (key == "Review") it.finding.needsReinspection || it.finding.gradeKey == "Review" else !it.finding.needsReinspection && it.finding.gradeKey == key }
-                        Surface(modifier = Modifier.weight(1f), color = gradeColor(key, key == "Review").copy(alpha = 0.24f), shape = RoundedCornerShape(12.dp)) {
-                            Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(count.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                Text(label, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
+private fun GradeLegend() {
+    val colors = MaisTheme.colors
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        GradeOrder.forEach { kind ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(width = 14.dp, height = 10.dp).clip(RoundedCornerShape(3.dp)).background(colors.tone(kind).fill))
+                Icon(kind.icon(), contentDescription = null, tint = colors.tone(kind).ink, modifier = Modifier.size(16.dp))
+                Text(kind.shortLabel, style = MaterialTheme.typography.labelMedium, color = colors.ink)
             }
         }
     }
 }
 
 @Composable
-private fun BatchResultRow(item: BatchItem, onOpenResult: (EarResultEntity) -> Unit) {
+private fun BatchSummary(items: List<BatchItem>, total: Int) {
+    val columns = if (isLargeText()) 2 else 3
+    val groups = listOf("ExtraClass" to GradeKind.Extra, "ClassI" to GradeKind.ClassI, "ClassII" to GradeKind.ClassII, "Reject" to GradeKind.Reject, "Review" to GradeKind.Review)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle("Batch summary · $total ${if (total == 1) "ear" else "ears"}", eyebrow = true)
+        groups.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { (key, kind) ->
+                    val count = items.count { if (key == "Review") it.finding.needsReinspection || it.finding.gradeKey == "Review" else !it.finding.needsReinspection && it.finding.gradeKey == key }
+                    StatTile(count, kind, Modifier.weight(1f))
+                }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchResultRow(item: BatchItem, onOpenResult: (EarResultEntity) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaisTheme.colors
     val finding = item.finding
     val status = if (finding.needsReinspection) "Review needed" else finding.gradeLabel
     val reason = if (finding.needsReinspection) finding.reviewReasons.firstOrNull() else finding.gradeReasons.firstOrNull()
-    Card(onClick = { onOpenResult(item.row) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 80.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PrivatePhoto(File(item.row.imageDirectory, finding.previewFileName), "Corn ear preview", Modifier.size(60.dp).clip(RoundedCornerShape(10.dp)))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Corn ${finding.batchNumber?.toString()?.padStart(2, '0') ?: "—"}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Text(status, color = gradeColor(finding.gradeKey, finding.needsReinspection), fontWeight = FontWeight.SemiBold)
-                reason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val large = isLargeText()
+    MaisCard(onClick = { onOpenResult(item.row) }, modifier = modifier.fillMaxWidth()) {
+        val thumb: @Composable () -> Unit = {
+            Box(Modifier.size(64.dp).clip(SmallKernelShape).background(colors.surfaceHigh), contentAlignment = Alignment.Center) {
+                CornEarIllustration(null, Modifier.size(width = 30.dp, height = 40.dp), variant = EarVariant.Mark)
+                PrivatePhoto(File(item.row.imageDirectory, finding.previewFileName), "Corn ear preview", Modifier.fillMaxSize(), ContentScale.Crop)
             }
-            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        val details: @Composable (Modifier) -> Unit = { detailModifier ->
+            Column(detailModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Corn ${finding.batchNumber?.toString()?.padStart(2, '0') ?: "—"}", style = MaterialTheme.typography.titleMedium, color = colors.ink)
+                GradeBadge(gradeKindOf(finding.gradeKey, finding.needsReinspection), label = status, settle = true)
+                reason?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.inkMuted) }
+            }
+        }
+        if (large) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                thumb()
+                details(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                thumb()
+                details(Modifier.weight(1f))
+                Icon(MaisIcons.ChevronRight, contentDescription = null, tint = colors.inkMuted)
+            }
         }
     }
 }
@@ -248,4 +313,10 @@ private fun gradeColor(grade: String, review: Boolean): Color = when {
     grade == "ClassII" -> Color(0xFFFFB300)
     grade == "Reject" -> Color(0xFFE53935)
     else -> Color(0xFF8B8B8B)
+}
+
+@MaisPreviews
+@Composable
+private fun BatchResultPreview() = PreviewSurface {
+    BatchResultScreen(PreviewData.results.take(3), onOpenResult = {}, harvestEarCount = 50, fresh = true)
 }

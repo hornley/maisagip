@@ -42,6 +42,7 @@ NON_CODE = {
     ".gif",
     ".ico",
     ".pdf",
+    ".ttf",
 }
 
 

@@ -5,20 +5,24 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import com.maisagip.app.ui.components.BrandNavBar
+import com.maisagip.app.ui.components.BrandTopBar
+import com.maisagip.app.ui.components.KernelLoader
+import com.maisagip.app.ui.components.RoundIconButton
+import com.maisagip.app.ui.icons.MaisIcons
+import com.maisagip.app.ui.theme.MaisTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -77,11 +80,13 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
     val inspectionInProgress = inspectionState == InspectionUiState.Running || inspectionState is InspectionUiState.Processing
     var confirmRollover by remember { mutableStateOf(false) }
+    var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(inspectionState) {
         val saved = inspectionState as? InspectionUiState.Saved
         val first = saved?.results?.firstOrNull()
         if (first != null) {
+            freshBatch = first.imageDirectory
             navController.navigate("batch/${first.id}") {
                 popUpTo("media") { inclusive = true }
                 launchSingleTop = true
@@ -92,8 +97,12 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
 
     BackHandler(enabled = inspectionInProgress) {}
 
-    val tabs = listOf("harvest" to "Harvest", "history" to "History", "settings" to "Settings")
-    val isTab = tabs.any { it.first == route }
+    LaunchedEffect(route) {
+        if (route.isNotEmpty() && route != "batch/{id}" && route != "ear/{id}") freshBatch = null
+    }
+
+    val tabs = listOf("harvest", "history")
+    val isTab = route in tabs
     val title = when (route) {
         "harvest" -> "Maisagip"
         "history" -> "History"
@@ -106,33 +115,51 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         else -> "Maisagip"
     }
     val showAppChrome = route != "welcome"
+    val showTopBar = showAppChrome && route != "camera" && route.isNotEmpty()
+    val greeting = remember {
+        when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+            in 4..11 -> "Good morning"
+            in 12..17 -> "Good afternoon"
+            else -> "Good evening"
+        }
+    }
 
     Scaffold(
+        containerColor = MaisTheme.colors.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            if (showAppChrome) TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    if (!isTab && route != "camera" && !inspectionInProgress) TextButton(onClick = { navController.popBackStack() }) { Text("Back") }
-                },
-            )
-        },
-        bottomBar = {
-            if (showAppChrome && isTab) NavigationBar {
-                tabs.forEach { (tabRoute, label) ->
-                    NavigationBarItem(
-                        selected = backStackEntry?.destination?.hierarchy?.any { it.route == tabRoute } == true,
-                        onClick = {
-                            navController.navigate(tabRoute) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+            if (showTopBar) {
+                when (route) {
+                    "harvest" -> BrandTopBar(
+                        title = "Your harvest",
+                        eyebrow = greeting,
+                        actions = {
+                            RoundIconButton(MaisIcons.Settings, "Settings", { navController.navigate("settings") { launchSingleTop = true } })
                         },
-                        icon = { Icon(when (tabRoute) { "harvest" -> Icons.Filled.Home; "history" -> Icons.AutoMirrored.Filled.List; else -> Icons.Filled.Settings }, contentDescription = null) },
-                        label = { Text(label) },
+                    )
+                    "history" -> BrandTopBar(title = "History", eyebrow = "Past harvests")
+                    else -> BrandTopBar(
+                        title = title,
+                        onBack = if (!inspectionInProgress) ({ navController.popBackStack() }) else null,
                     )
                 }
             }
+        },
+        bottomBar = {
+            if (showAppChrome && isTab) BrandNavBar(
+                selectedRoute = route,
+                onSelect = { tabRoute ->
+                    navController.navigate(tabRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onInspect = {
+                    viewModel.clearInspectionState()
+                    navController.navigate("media")
+                },
+            )
         },
     ) { padding ->
         NavHost(navController = navController, startDestination = if (hasContinuedAsGuest) "harvest" else "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
@@ -206,16 +233,25 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 val id = entry.arguments?.getString("id")
                 val selected = ears.firstOrNull { it.id == id }
                 if (selected == null) {
-                    Text("Loading inspection…", modifier = Modifier.padding(20.dp))
+                    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        KernelLoader()
+                        Text("Loading inspection…", style = MaterialTheme.typography.bodyLarge, color = MaisTheme.colors.inkMuted)
+                    }
                 } else {
-                    BatchResultScreen(ears.filter { it.imageDirectory == selected.imageDirectory }, onOpenResult = { navController.navigate("ear/${it.id}") })
+                    BatchResultScreen(
+                        ears.filter { it.imageDirectory == selected.imageDirectory },
+                        onOpenResult = { navController.navigate("ear/${it.id}") },
+                        harvestEarCount = harvest?.earCount,
+                        fresh = freshBatch == selected.imageDirectory,
+                        onDismissFresh = { freshBatch = null },
+                    )
                 }
             }
             composable("ear/{id}") { entry ->
                 val id = entry.arguments?.getString("id")
                 val result = ears.firstOrNull { it.id == id }
                 if (result == null) {
-                    Text("This result is no longer available.", modifier = Modifier.padding(20.dp))
+                    Text("This result is no longer available.", style = MaterialTheme.typography.bodyLarge, color = MaisTheme.colors.ink, modifier = Modifier.padding(20.dp))
                 } else {
                     EarResultScreen(result, onInspectMore = {
                         navController.navigate("media") { launchSingleTop = true }
