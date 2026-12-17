@@ -7,7 +7,7 @@ val ExtraFill = Color(0xFF3EAE48)
 val ClassIFill = Color(0xFFAFCC32)
 val ClassIIFill = Color(0xFFFFB300)
 val RejectFill = Color(0xFFE53935)
-val ReviewFill = Color(0xFFFFB300)
+val ReviewFill = Color(0xFF5B6CFF)
 val UnknownFill = Color(0xFF8B8B8B)
 val HeroInk = Color(0xFF1E2A14)
 
@@ -76,7 +76,7 @@ val LightMaisColors = MaisColors(
     classI = GradeTone(ClassIFill, Color(0xFFEEF5C8), Color(0xFF4D5A00)),
     classII = GradeTone(ClassIIFill, Color(0xFFFFEBC2), Color(0xFF8A4B00)),
     reject = GradeTone(RejectFill, Color(0xFFFDDAD6), Color(0xFF9E1C12)),
-    review = GradeTone(ReviewFill, Color(0xFFFFE6B8), Color(0xFF7A3E00)),
+    review = GradeTone(ReviewFill, Color(0xFFE3E6FF), Color(0xFF2A2F8F)),
     unknown = GradeTone(UnknownFill, Color(0xFFF3ECD8), Color(0xFF4D5743)),
     isDark = false,
 )
@@ -109,7 +109,7 @@ val DarkMaisColors = MaisColors(
     classI = GradeTone(ClassIFill, Color(0xFF33390A), Color(0xFFE8F5A8)),
     classII = GradeTone(ClassIIFill, Color(0xFF40300A), Color(0xFFFFE0A3)),
     reject = GradeTone(RejectFill, Color(0xFF5A1410), Color(0xFFFFD3CE)),
-    review = GradeTone(ReviewFill, Color(0xFF3F2A08), Color(0xFFFFD9A0)),
+    review = GradeTone(ReviewFill, Color(0xFF232A5C), Color(0xFFD5D9FF)),
     unknown = GradeTone(UnknownFill, Color(0xFF1E2B22), Color(0xFFB8BFA8)),
     isDark = true,
 )

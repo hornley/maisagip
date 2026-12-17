@@ -88,6 +88,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.maisagip.app.data.StagedMediaStore
+import com.maisagip.app.inference.InspectionMode
 import com.maisagip.app.ui.components.BottomActionBar
 import com.maisagip.app.ui.components.CornEarIllustration
 import com.maisagip.app.ui.components.EarVariant
@@ -111,12 +112,12 @@ import com.maisagip.app.ui.theme.SmallKernelShape
 import com.maisagip.app.ui.theme.maisTween
 import java.io.File
 
-private enum class InspectionMode(val label: String) { WithoutHusk("Without husk"), WithHusk("With husk") }
-
 @Composable
 fun MediaSelectionScreen(
     onChoosePhotos: (List<Uri>) -> Unit,
     files: List<File>,
+    mode: InspectionMode,
+    onModeChange: (InspectionMode) -> Unit,
     busy: Boolean,
     onRemove: (File) -> Unit,
     onCamera: () -> Unit,
@@ -127,6 +128,8 @@ fun MediaSelectionScreen(
     }
     MediaSelectionContent(
         files = files,
+        mode = mode,
+        onModeChange = onModeChange,
         busy = busy,
         onRemove = onRemove,
         onCamera = onCamera,
@@ -139,15 +142,18 @@ fun MediaSelectionScreen(
 @Composable
 private fun MediaSelectionContent(
     files: List<File>,
+    mode: InspectionMode,
+    onModeChange: (InspectionMode) -> Unit,
     busy: Boolean,
     onRemove: (File) -> Unit,
     onCamera: () -> Unit,
     onChoose: () -> Unit,
     onStartInspection: () -> Unit,
 ) {
-    var withHusk by rememberSaveable { mutableStateOf(false) }
     val colors = MaisTheme.colors
     val large = isLargeText()
+    val available = mode.isAvailable
+    val intactNeedsOnePhoto = mode == InspectionMode.HuskIntact && files.size > 1
     Column(Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -155,28 +161,44 @@ private fun MediaSelectionContent(
         ) {
             SegmentedChips(
                 options = InspectionMode.entries,
-                selected = if (withHusk) InspectionMode.WithHusk else InspectionMode.WithoutHusk,
-                onSelect = { withHusk = it == InspectionMode.WithHusk },
-                label = { it.label },
+                selected = mode,
+                onSelect = onModeChange,
+                label = { it.shortLabel },
                 enabled = !busy,
             )
             Text(
-                if (withHusk) "External screening requires a validated husk model." else "Grade visible kernels and defects.",
+                when (mode) {
+                    InspectionMode.WithoutHusk -> "Grade visible kernels and defects."
+                    InspectionMode.HuskPartial -> "Needs a validated husk model."
+                    InspectionMode.HuskIntact -> "Ears are counted and marked Not gradable."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.inkMuted,
             )
-            if (withHusk) {
+            if (mode == InspectionMode.HuskPartial) {
                 MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(MaisIcons.Info, contentDescription = null, tint = colors.soil, modifier = Modifier.size(28.dp))
                         Text(
-                            "With-husk AI inspection is not available yet. The current model has not been validated for husks and cannot reliably rule out hidden defects. Please inspect these ears manually.",
+                            "Grading ears with a partially removed husk is not available yet. It needs a validated model for husk freshness and the visible kernels. Please inspect these ears manually.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = colors.ink,
                         )
                     }
                 }
             } else {
+                if (mode == InspectionMode.HuskIntact) {
+                    MaisCard(color = colors.surfaceHigh, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(MaisIcons.Info, contentDescription = null, tint = colors.soil, modifier = Modifier.size(28.dp))
+                            Text(
+                                "PNS 98:2022 cannot grade kernels hidden by the husk. Each ear is found and numbered, then marked Not gradable. Partially remove the husk to get a grade.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.ink,
+                            )
+                        }
+                    }
+                }
                 TrayGuide()
                 if (large) {
                     SourceTile("Take a photo", MaisIcons.Camera, onCamera, !busy, Modifier.fillMaxWidth())
@@ -203,8 +225,15 @@ private fun MediaSelectionContent(
                 }
             }
         }
-        if (!withHusk) {
+        if (available) {
             BottomActionBar {
+                if (intactNeedsOnePhoto) {
+                    Text(
+                        "Intact-husk mode takes one tray photo. Remove the extra photos to continue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.error,
+                    )
+                }
                 Text(
                     "Results describe visible surfaces only. Hidden or obstructed defects may not be detected.",
                     style = MaterialTheme.typography.bodySmall,
@@ -214,7 +243,7 @@ private fun MediaSelectionContent(
                     PrimaryButton(
                         text = if (busy) "Preparing photos" else if (files.size == 1) "Inspect tray photo" else "Inspect ${files.size} photos",
                         onClick = onStartInspection,
-                        enabled = !busy,
+                        enabled = !busy && !intactNeedsOnePhoto,
                         loading = busy,
                         icon = MaisIcons.Harvest,
                         modifier = Modifier.fillMaxWidth(),
@@ -289,7 +318,7 @@ private fun TrayGuide() {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Lay out the tray", style = MaterialTheme.typography.titleMedium, color = colors.ink)
                 Text(
-                    "One layer, with space between ears. Several photos of the same ear are combined as views of one ear.",
+                    "One layer, with space between ears. Lay the 5 cm scale marker flat beside them so sizes can be measured. Several photos of the same ear are combined as views of one ear.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.inkMuted,
                 )
@@ -622,6 +651,38 @@ private fun ShutterButton(enabled: Boolean, busy: Boolean, onClick: () -> Unit) 
 private fun MediaSelectionPreview() = PreviewSurface {
     MediaSelectionContent(
         files = listOf(File("/preview/a.jpg"), File("/preview/b.jpg")),
+        mode = InspectionMode.WithoutHusk,
+        onModeChange = {},
+        busy = false,
+        onRemove = {},
+        onCamera = {},
+        onChoose = {},
+        onStartInspection = {},
+    )
+}
+
+@MaisPreviews
+@Composable
+private fun MediaSelectionIntactHuskPreview() = PreviewSurface {
+    MediaSelectionContent(
+        files = listOf(File("/preview/a.jpg")),
+        mode = InspectionMode.HuskIntact,
+        onModeChange = {},
+        busy = false,
+        onRemove = {},
+        onCamera = {},
+        onChoose = {},
+        onStartInspection = {},
+    )
+}
+
+@MaisPreviews
+@Composable
+private fun MediaSelectionPartialHuskPreview() = PreviewSurface {
+    MediaSelectionContent(
+        files = emptyList(),
+        mode = InspectionMode.HuskPartial,
+        onModeChange = {},
         busy = false,
         onRemove = {},
         onCamera = {},

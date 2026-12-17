@@ -23,8 +23,18 @@ class MaisagipApplication : Application() {
         private set
 
     val onnxModels: OnnxModels by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { OnnxModels.load(this) }
-    val inspectionPipeline: InspectionPipeline by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    private val pipelineHolder = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         InspectionPipeline(this, onnxModels)
+    }
+    val inspectionPipeline: InspectionPipeline by pipelineHolder
+
+    fun releaseInspectionModels() {
+        if (pipelineHolder.isInitialized()) pipelineHolder.value.releaseModels()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_RUNNING_LOW) releaseInspectionModels()
     }
 
     private val _maintenanceError = MutableStateFlow<String?>(null)

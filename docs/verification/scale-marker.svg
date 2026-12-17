@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">
+  <rect width="210" height="297" fill="#ffffff"/>
+  <rect x="30" y="30" width="50" height="50" fill="#000000"/>
+  <rect x="130" y="30" width="50" height="50" fill="#000000"/>
+  <rect x="30" y="110" width="50" height="50" fill="#000000"/>
+  <rect x="130" y="110" width="50" height="50" fill="#000000"/>
+  <rect x="30" y="190" width="50" height="50" fill="#000000"/>
+  <rect x="130" y="190" width="50" height="50" fill="#000000"/>
+  <text x="105" y="270" font-family="Arial, sans-serif" font-size="5" text-anchor="middle" fill="#000000">Maisagip scale marker. Print at 100%. Each black square is 5.0 cm. Cut apart and keep a white border.</text>
+</svg>

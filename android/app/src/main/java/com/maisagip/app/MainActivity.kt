@@ -38,6 +38,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.maisagip.app.inference.EarFinding
 import com.maisagip.app.ui.BatchResultScreen
 import com.maisagip.app.ui.CameraCaptureScreen
 import com.maisagip.app.ui.EarResultScreen
@@ -78,27 +79,53 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
     val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
-    val inspectionInProgress = inspectionState == InspectionUiState.Running || inspectionState is InspectionUiState.Processing
+    val inspectionMode by viewModel.inspectionMode.collectAsStateWithLifecycle()
+    val scanTimings by viewModel.scanTimings.collectAsStateWithLifecycle()
+    val inspectionInProgress = inspectionState is InspectionUiState.Running
     var confirmRollover by remember { mutableStateOf(false) }
     var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
+    val goHome: () -> Unit = {
+        viewModel.clearInspectionState()
+        navController.navigate("harvest") {
+            popUpTo("harvest") { inclusive = false }
+            launchSingleTop = true
+        }
+    }
+    val scanAgain: () -> Unit = {
+        viewModel.clearInspectionState()
+        navController.navigate("media") {
+            popUpTo("harvest") { inclusive = false }
+            launchSingleTop = true
+        }
+    }
 
     LaunchedEffect(inspectionState) {
         val saved = inspectionState as? InspectionUiState.Saved
         val first = saved?.results?.firstOrNull()
         if (first != null) {
-            freshBatch = first.imageDirectory
-            navController.navigate("batch/${first.id}") {
-                popUpTo("media") { inclusive = true }
-                launchSingleTop = true
+            val singleView = saved.results.size == 1 &&
+                runCatching { EarFinding.fromJson(first.detailJson).batchBox == null }.getOrDefault(false)
+            if (singleView) {
+                navController.navigate("ear/${first.id}") {
+                    popUpTo("media") { inclusive = true }
+                    launchSingleTop = true
+                }
+                viewModel.clearInspectionState()
+            } else {
+                freshBatch = first.imageDirectory
             }
-            viewModel.clearInspectionState()
         }
     }
 
     BackHandler(enabled = inspectionInProgress) {}
+    BackHandler(enabled = route == "inspection" && inspectionState is InspectionUiState.Saved) { goHome() }
 
     LaunchedEffect(route) {
-        if (route.isNotEmpty() && route != "batch/{id}" && route != "ear/{id}") freshBatch = null
+        if (route.isNotEmpty() && route != "batch/{id}" && route != "ear/{id}" && route != "inspection") freshBatch = null
+        if (route in setOf("harvest", "history", "settings", "media", "camera")) {
+            if (inspectionState !is InspectionUiState.Running && inspectionState !is InspectionUiState.Idle) viewModel.clearInspectionState()
+        }
+        if (route in setOf("harvest", "history", "settings")) viewModel.releaseModels()
     }
 
     val tabs = listOf("harvest", "history")
@@ -109,7 +136,11 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "settings" -> "Settings"
         "media" -> "Add photos"
         "camera" -> "Camera"
-        "inspection" -> if (inspectionState is InspectionUiState.NeedsReview) "Review photos" else "Inspection"
+        "inspection" -> when (inspectionState) {
+            is InspectionUiState.NeedsReview -> "Review photos"
+            InspectionUiState.Idle -> "Inspection"
+            else -> "Batch results"
+        }
         "ear/{id}" -> "Ear result"
         "batch/{id}" -> "Batch results"
         else -> "Maisagip"
@@ -141,7 +172,9 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     "history" -> BrandTopBar(title = "History", eyebrow = "Past harvests")
                     else -> BrandTopBar(
                         title = title,
-                        onBack = if (!inspectionInProgress) ({ navController.popBackStack() }) else null,
+                        onBack = if (!inspectionInProgress) ({
+                            if (route == "inspection" && inspectionState is InspectionUiState.Saved) goHome() else navController.popBackStack()
+                        }) else null,
                     )
                 }
             }
@@ -193,10 +226,15 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             composable("history") { HarvestHistoryScreen(history) }
             composable("settings") { SettingsScreen(confidence, viewModel::setConfidenceThreshold) }
             composable("media") {
-                LaunchedEffect(Unit) { viewModel.refreshStagedFiles() }
+                LaunchedEffect(Unit) {
+                    viewModel.refreshStagedFiles()
+                    viewModel.prepareScan()
+                }
                 MediaSelectionScreen(
                     onChoosePhotos = viewModel::importPhotos,
                     files = stagedFiles,
+                    mode = inspectionMode,
+                    onModeChange = viewModel::setInspectionMode,
                     busy = mediaBusy || inspectionInProgress,
                     onRemove = viewModel::removePhoto,
                     onCamera = { navController.navigate("camera") },
@@ -214,20 +252,21 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 )
             }
             composable("inspection") {
+                val saved = inspectionState as? InspectionUiState.Saved
                 InspectionScreen(
                     state = inspectionState,
+                    timings = scanTimings,
                     onChangePhotos = {
                         viewModel.clearInspectionState()
                         navController.popBackStack("media", inclusive = false)
                     },
                     onRetry = viewModel::inspect,
-                    onReturnHome = {
-                        viewModel.clearInspectionState()
-                        navController.navigate("harvest") {
-                            popUpTo("harvest") { inclusive = false }
-                            launchSingleTop = true
-                        }
-                    },
+                    onReturnHome = goHome,
+                    onScanAgain = scanAgain,
+                    onOpenFullResult = { navController.navigate("ear/${it.id}") },
+                    harvestEarCount = harvest?.earCount,
+                    fresh = saved != null && freshBatch == saved.results.firstOrNull()?.imageDirectory,
+                    onDismissFresh = { freshBatch = null },
                 )
             }
             composable("batch/{id}") { entry ->
@@ -241,7 +280,9 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 } else {
                     BatchResultScreen(
                         ears.filter { it.imageDirectory == selected.imageDirectory },
-                        onOpenResult = { navController.navigate("ear/${it.id}") },
+                        onOpenFullResult = { navController.navigate("ear/${it.id}") },
+                        onScanAgain = scanAgain,
+                        onReturnHome = goHome,
                         harvestEarCount = harvest?.earCount,
                         fresh = freshBatch == selected.imageDirectory,
                         onDismissFresh = { freshBatch = null },
