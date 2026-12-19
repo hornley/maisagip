@@ -153,7 +153,7 @@ def _metadata_paths():
     dataset._validate_real_dir(raw)
     return raw / "appearance_state.csv", raw / "grading_class.csv"
 
-
+    
 def _get_ear_annotation(ear_id):
     appearance_path, grading_path = _metadata_paths()
     appearance_rows, appearance_bytes = _csv_rows(
