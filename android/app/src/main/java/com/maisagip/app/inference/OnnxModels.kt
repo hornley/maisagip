@@ -34,9 +34,12 @@ class OnnxModels private constructor(
     private val specs: Map<ModelTask, ModelSpec>,
     private val context: Context,
     private val root: File,
+    private val intraOpThreads: Int,
+    private val verifiedFiles: MutableSet<String>,
 ) : AutoCloseable {
     private val sessions = mutableMapOf<ModelTask, OrtSession>()
-    private val verifiedFiles = mutableSetOf<String>()
+
+    fun newWorker(threads: Int): OnnxModels = OnnxModels(environment, specs, context, root, threads, verifiedFiles)
 
     fun classNames(task: ModelTask): List<String> = specs.getValue(task).classNames
 
@@ -58,6 +61,14 @@ class OnnxModels private constructor(
                 }
             }
         }
+    }
+
+    @Synchronized
+    fun isWarm(): Boolean = ModelTask.entries.all { it in sessions }
+
+    @Synchronized
+    fun warm(task: ModelTask) {
+        sessions.getOrPut(task) { openSession(task, specs.getValue(task)) }
     }
 
     @Synchronized
@@ -89,7 +100,7 @@ class OnnxModels private constructor(
             verifiedFiles += spec.file
         }
         val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+            setIntraOpNumThreads(intraOpThreads)
         }
         val session = try {
             environment.createSession(modelFile.absolutePath, options)
@@ -148,7 +159,14 @@ class OnnxModels private constructor(
             require(specs.values.all { File(it.file).name == it.file && it.sha256.matches(Regex("[a-fA-F0-9]{64}")) }) {
                 "The bundled model metadata is invalid."
             }
-            return OnnxModels(environment, specs, appContext, root)
+            return OnnxModels(
+                environment,
+                specs,
+                appContext,
+                root,
+                Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
+                java.util.Collections.synchronizedSet(mutableSetOf()),
+            )
         }
 
         private fun sha256(file: File): String {

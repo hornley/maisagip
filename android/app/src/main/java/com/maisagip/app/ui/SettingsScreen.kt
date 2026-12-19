@@ -29,12 +29,12 @@ import com.maisagip.app.ui.theme.MaisTheme
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(confidence: Float, onConfidenceChanged: (Float) -> Unit) {
-    SettingsContent(confidence, onConfidenceChanged)
+fun SettingsScreen(confidence: Float, onConfidenceChanged: (Float) -> Unit, extraContent: @Composable () -> Unit = {}) {
+    SettingsContent(confidence, onConfidenceChanged, extraContent)
 }
 
 @Composable
-private fun SettingsContent(confidence: Float, onConfidenceChanged: (Float) -> Unit) {
+private fun SettingsContent(confidence: Float, onConfidenceChanged: (Float) -> Unit, extraContent: @Composable () -> Unit = {}) {
     val colors = MaisTheme.colors
     val percent = (confidence * 100).roundToInt()
     Column(
@@ -77,6 +77,7 @@ private fun SettingsContent(confidence: Float, onConfidenceChanged: (Float) -> U
                 Text("Everything stays on this device. No internet needed.", style = MaterialTheme.typography.bodyLarge, color = colors.ink)
             }
         }
+        extraContent()
     }
 }
 
