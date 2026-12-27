@@ -43,12 +43,12 @@ import com.maisagip.app.ui.theme.CabinetGroteskFamily
 import com.maisagip.app.ui.theme.PillShape
 import com.maisagip.app.ui.theme.SwitzerFamily
 
-val AuthRoutes = setOf("landing", "welcome", "login", "signup")
+val AuthRoutes = setOf("welcome", "login", "signup")
 
 @Composable
 fun AuthSystemBarIcons(route: String) {
     val darkIcons = when (route) {
-        "landing", "welcome" -> false
+        "welcome" -> false
         "login", "signup" -> true
         else -> return
     }

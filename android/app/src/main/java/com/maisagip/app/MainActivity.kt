@@ -57,7 +57,6 @@ import com.maisagip.app.ui.HarvestHistoryScreen
 import com.maisagip.app.ui.CreateAccountScreen
 import com.maisagip.app.ui.HarvestHomeScreen
 import com.maisagip.app.ui.InspectionScreen
-import com.maisagip.app.ui.LandingScreen
 import com.maisagip.app.ui.LoginScreen
 import com.maisagip.app.perf.PerformancePanel
 import com.maisagip.app.ui.SettingsScreen
@@ -229,20 +228,10 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         val navClearance = if (showNavBar) padding.calculateBottomPadding() else 0.dp
         NavHost(
             navController = navController,
-            startDestination = "landing",
+            startDestination = "welcome",
             modifier = (if (showAppChrome) Modifier.padding(top = padding.calculateTopPadding()) else Modifier)
                 .glassBackdropSource(glassBackdrop, showNavBar),
         ) {
-            composable("landing") {
-                LandingScreen(
-                    onFinished = {
-                        navController.navigate("welcome") {
-                            popUpTo("landing") { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    },
-                )
-            }
             composable("welcome") {
                 WelcomeScreen(
                     onLogin = { navController.navigate("login") { launchSingleTop = true } },
