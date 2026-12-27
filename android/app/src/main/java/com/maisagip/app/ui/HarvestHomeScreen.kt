@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maisagip.app.data.EarResultEntity
 import com.maisagip.app.data.HarvestEntity
@@ -68,11 +69,12 @@ fun HarvestHomeScreen(
     onInspect: () -> Unit,
     onStartNextHarvest: () -> Unit,
     onOpenResult: (EarResultEntity) -> Unit,
+    bottomClearance: Dp = 0.dp,
 ) {
     val batches = remember(results) { results.groupBy { it.imageDirectory }.values.toList() }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp + bottomClearance),
         modifier = Modifier.fillMaxWidth(),
     ) {
         if (harvest == null) {

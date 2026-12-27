@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.maisagip.app.data.HarvestEntity
 import com.maisagip.app.ui.components.EmptyState
@@ -37,7 +38,7 @@ import com.maisagip.app.ui.theme.MaisTheme
 import com.maisagip.app.ui.theme.enterOnce
 
 @Composable
-fun HarvestHistoryScreen(harvests: List<HarvestEntity>) {
+fun HarvestHistoryScreen(harvests: List<HarvestEntity>, bottomClearance: Dp = 0.dp) {
     if (harvests.isEmpty()) {
         Box(Modifier.fillMaxWidth().padding(24.dp)) {
             EmptyState(
@@ -48,7 +49,7 @@ fun HarvestHistoryScreen(harvests: List<HarvestEntity>) {
         return
     }
     LazyColumn(
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 32.dp + bottomClearance),
         modifier = Modifier.fillMaxWidth(),
     ) {
         itemsIndexed(harvests, key = { _, harvest -> harvest.id }) { index, harvest ->

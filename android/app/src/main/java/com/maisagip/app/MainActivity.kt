@@ -17,7 +17,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import com.maisagip.app.ui.components.BrandNavBar
+import com.maisagip.app.ui.components.glassBackdropSource
+import com.maisagip.app.ui.components.rememberGlassBackdrop
+import com.maisagip.app.ui.theme.MaisMotion
+import com.maisagip.app.ui.theme.maisTween
 import com.maisagip.app.ui.components.BrandTopBar
 import com.maisagip.app.ui.components.KernelLoader
 import com.maisagip.app.ui.components.RoundIconButton
@@ -25,6 +34,7 @@ import com.maisagip.app.ui.icons.MaisIcons
 import com.maisagip.app.ui.theme.MaisTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -126,6 +136,11 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
 
     val tabs = listOf("harvest", "history")
     val isTab = route in tabs
+    val showNavBar = route != "welcome" && isTab
+    val glassBackdrop = rememberGlassBackdrop()
+    var lastTabRoute by remember { mutableStateOf("harvest") }
+    SideEffect { if (isTab) lastTabRoute = route }
+    val navRoute = if (isTab) route else lastTabRoute
     val title = when (route) {
         "harvest" -> "Maisagip"
         "history" -> "History"
@@ -175,8 +190,14 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             }
         },
         bottomBar = {
-            if (showAppChrome && isTab) BrandNavBar(
-                selectedRoute = route,
+            AnimatedVisibility(
+                visible = showNavBar,
+                enter = slideInVertically(maisTween(MaisMotion.EMPHASIZED, easing = MaisMotion.Decelerate)) { it } + fadeIn(maisTween()),
+                exit = slideOutVertically(maisTween()) { it } + fadeOut(maisTween(MaisMotion.QUICK)),
+            ) {
+                BrandNavBar(
+                backdrop = glassBackdrop,
+                selectedRoute = navRoute,
                 onSelect = { tabRoute ->
                     navController.navigate(tabRoute) {
                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -188,10 +209,17 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     viewModel.clearInspectionState()
                     navController.navigate("camera") { launchSingleTop = true }
                 },
-            )
+                )
+            }
         },
     ) { padding ->
-        NavHost(navController = navController, startDestination = "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
+        val navClearance = if (showNavBar) padding.calculateBottomPadding() else 0.dp
+        NavHost(
+            navController = navController,
+            startDestination = "welcome",
+            modifier = (if (showAppChrome) Modifier.padding(top = padding.calculateTopPadding()) else Modifier)
+                .glassBackdropSource(glassBackdrop, showNavBar),
+        ) {
             composable("welcome") {
                 WelcomeScreen(
                     onContinueAsGuest = {
@@ -216,9 +244,10 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                         if (harvest == null) viewModel.startHarvest() else confirmRollover = true
                     },
                     onOpenResult = { result -> navController.navigate("batch/${result.id}") },
+                    bottomClearance = navClearance,
                 )
             }
-            composable("history") { HarvestHistoryScreen(history) }
+            composable("history") { HarvestHistoryScreen(history, bottomClearance = navClearance) }
             composable("settings") {
                 SettingsScreen(confidence, viewModel::setConfidenceThreshold) { PerformancePanel(viewModel) }
             }
