@@ -54,11 +54,16 @@ import com.maisagip.app.ui.BatchResultScreen
 import com.maisagip.app.ui.CameraCaptureScreen
 import com.maisagip.app.ui.EarResultScreen
 import com.maisagip.app.ui.HarvestHistoryScreen
+import com.maisagip.app.ui.CreateAccountScreen
 import com.maisagip.app.ui.HarvestHomeScreen
 import com.maisagip.app.ui.InspectionScreen
+import com.maisagip.app.ui.LandingScreen
+import com.maisagip.app.ui.LoginScreen
 import com.maisagip.app.perf.PerformancePanel
 import com.maisagip.app.ui.SettingsScreen
 import com.maisagip.app.ui.WelcomeScreen
+import com.maisagip.app.ui.components.AuthRoutes
+import com.maisagip.app.ui.components.AuthSystemBarIcons
 import com.maisagip.app.ui.theme.MaisagipTheme
 
 class MainActivity : ComponentActivity() {
@@ -136,7 +141,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
 
     val tabs = listOf("harvest", "history")
     val isTab = route in tabs
-    val showNavBar = route != "welcome" && isTab
+    val showNavBar = route !in AuthRoutes && isTab
     val glassBackdrop = rememberGlassBackdrop()
     var lastTabRoute by remember { mutableStateOf("harvest") }
     SideEffect { if (isTab) lastTabRoute = route }
@@ -155,7 +160,15 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "batch/{id}" -> "Batch results"
         else -> "Maisagip"
     }
-    val showAppChrome = route != "welcome"
+    val showAppChrome = route !in AuthRoutes
+    AuthSystemBarIcons(route)
+    val enterAsGuest: () -> Unit = {
+        viewModel.continueAsGuest()
+        navController.navigate("harvest") {
+            popUpTo("welcome") { inclusive = true }
+            launchSingleTop = true
+        }
+    }
     val showTopBar = showAppChrome && route != "camera" && route.isNotEmpty()
     val greeting = remember {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -216,20 +229,35 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         val navClearance = if (showNavBar) padding.calculateBottomPadding() else 0.dp
         NavHost(
             navController = navController,
-            startDestination = "welcome",
+            startDestination = "landing",
             modifier = (if (showAppChrome) Modifier.padding(top = padding.calculateTopPadding()) else Modifier)
                 .glassBackdropSource(glassBackdrop, showNavBar),
         ) {
-            composable("welcome") {
-                WelcomeScreen(
-                    onContinueAsGuest = {
-                        viewModel.continueAsGuest()
-                        navController.navigate("harvest") {
-                            popUpTo("welcome") { inclusive = true }
+            composable("landing") {
+                LandingScreen(
+                    onFinished = {
+                        navController.navigate("welcome") {
+                            popUpTo("landing") { inclusive = true }
                             launchSingleTop = true
                         }
                     },
                 )
+            }
+            composable("welcome") {
+                WelcomeScreen(
+                    onLogin = { navController.navigate("login") { launchSingleTop = true } },
+                    onCreateAccount = { navController.navigate("signup") { launchSingleTop = true } },
+                    onContinueAsGuest = enterAsGuest,
+                )
+            }
+            composable("login") {
+                LoginScreen(
+                    onCreateAccount = { navController.navigate("signup") { launchSingleTop = true } },
+                    onContinueAsGuest = enterAsGuest,
+                )
+            }
+            composable("signup") {
+                CreateAccountScreen(onContinueAsGuest = enterAsGuest)
             }
             composable("harvest") {
                 HarvestHomeScreen(

@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Maisagip" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/landing_background</item>
+        <item name="android:windowSplashScreenBackground">@color/landing_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>
