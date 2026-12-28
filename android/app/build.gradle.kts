@@ -30,6 +30,12 @@ android {
     androidResources {
         noCompress += "onnx"
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 kotlin {
