@@ -2,11 +2,9 @@ package com.maisagip.app.ui.components
 
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,21 +21,19 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,15 +64,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.maisagip.app.ui.icons.MaisIcons
 import com.maisagip.app.ui.theme.LocalReducedMotion
-import com.maisagip.app.ui.theme.MaisMotion
 import com.maisagip.app.ui.theme.MaisTheme
 import com.maisagip.app.ui.theme.PillShape
+import com.maisagip.app.ui.theme.maisSpring
 import com.maisagip.app.ui.theme.maisTween
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 fun RoundIconButton(
@@ -108,6 +108,7 @@ fun BrandTopBar(
     modifier: Modifier = Modifier,
     eyebrow: String? = null,
     onBack: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = MaisTheme.colors
@@ -121,6 +122,7 @@ fun BrandTopBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (onBack != null) RoundIconButton(MaisIcons.Back, "Back", onBack)
+        leading?.invoke()
         Column(Modifier.weight(1f)) {
             if (eyebrow != null) {
                 Text(eyebrow, style = MaterialTheme.typography.bodyMedium, color = colors.inkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -160,10 +162,6 @@ fun Modifier.glassBackdropSource(backdrop: GlassBackdrop, enabled: Boolean): Mod
                 drawLayer(backdrop.layer)
             }
     }
-
-@Composable
-private fun <T> maisSpring(): FiniteAnimationSpec<T> =
-    if (LocalReducedMotion.current) snap() else spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
 
 @Composable
 private fun GlassPane(backdrop: GlassBackdrop?, shape: Shape, modifier: Modifier = Modifier) {
@@ -220,166 +218,133 @@ private fun GlassPane(backdrop: GlassBackdrop?, shape: Shape, modifier: Modifier
     }
 }
 
+private data class NavItem(val route: String, val label: String, val icon: ImageVector)
+
+private val NavItems = listOf(
+    NavItem("harvest", "Harvest", MaisIcons.Harvest),
+    NavItem("camera", "Inspect", MaisIcons.Camera),
+    NavItem("history", "History", MaisIcons.History),
+)
+
 @Composable
-private fun RowScope.GlassNavTab(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun NavIndicator(selectedIndex: Int, count: Int, modifier: Modifier = Modifier) {
     val colors = MaisTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val engaged = hovered || pressed
-    val pillWidth by animateDpAsState(
-        when {
-            selected -> 60.dp
-            engaged -> 52.dp
-            else -> 28.dp
-        },
-        maisSpring(),
-        label = "pillWidth",
-    )
-    val pillColor by animateColorAsState(
-        when {
-            selected -> colors.kernel
-            pressed -> colors.ink.copy(alpha = 0.12f)
-            hovered -> colors.ink.copy(alpha = 0.07f)
-            else -> colors.ink.copy(alpha = 0f)
-        },
-        maisTween(MaisMotion.QUICK),
-        label = "pillColor",
-    )
-    val iconScale by animateFloatAsState(
-        when {
-            pressed -> 0.86f
-            hovered && !selected -> 1.14f
-            else -> 1f
-        },
-        maisSpring(),
-        label = "iconScale",
-    )
-    val lift by animateDpAsState(if (hovered && !pressed) (-3).dp else 0.dp, maisSpring(), label = "lift")
-    val tint by animateColorAsState(
-        when {
-            selected -> colors.onKernel
-            engaged -> colors.ink
-            else -> colors.inkMuted
-        },
-        maisTween(MaisMotion.QUICK),
-        label = "tint",
-    )
-    val labelColor by animateColorAsState(if (selected || engaged) colors.ink else colors.inkMuted, maisTween(MaisMotion.QUICK), label = "label")
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        modifier = Modifier
-            .weight(1f)
-            .heightIn(min = 64.dp)
-            .clip(MaterialTheme.shapes.large)
-            .hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
-            .semantics { this.selected = selected }
-            .padding(vertical = 8.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .graphicsLayer { translationY = lift.toPx() }
-                .width(64.dp)
-                .height(32.dp),
-        ) {
-            Box(Modifier.width(pillWidth).height(32.dp).background(pillColor, PillShape))
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = tint,
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
-                    },
-            )
+    val reduced = LocalReducedMotion.current
+    val lead = remember { Animatable(selectedIndex.toFloat()) }
+    val trail = remember { Animatable(selectedIndex.toFloat()) }
+    LaunchedEffect(selectedIndex, reduced) {
+        val target = selectedIndex.toFloat()
+        if (reduced) {
+            lead.snapTo(target)
+            trail.snapTo(target)
+        } else {
+            launch { lead.animateTo(target, spring(dampingRatio = 0.78f, stiffness = 520f)) }
+            launch { trail.animateTo(target, spring(dampingRatio = 0.82f, stiffness = 260f)) }
         }
-        Text(
-            label,
-            style = if (selected) MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold) else MaterialTheme.typography.labelMedium,
-            color = labelColor,
-            maxLines = 1,
-        )
     }
+    Box(
+        modifier
+            .layout { measurable, constraints ->
+                val tab = constraints.maxWidth / count.toFloat()
+                val height = constraints.maxHeight
+                val from = min(lead.value, trail.value)
+                val to = max(lead.value, trail.value)
+                val base = min(tab - 4.dp.toPx(), height.toFloat()).coerceAtLeast(0f)
+                val width = (base + (to - from) * tab).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(width, height))
+                layout(constraints.maxWidth, height) {
+                    placeable.placeRelative((from * tab + (tab - base) / 2f).roundToInt(), 0)
+                }
+            }
+            .shadow(elevation = 12.dp, shape = PillShape, ambientColor = colors.kernelDeep, spotColor = colors.kernelDeep)
+            .background(colors.kernel)
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.32f), Color.Transparent, colors.kernelDeep.copy(alpha = 0.3f))))
+            .border(1.dp, Color.White.copy(alpha = 0.45f), PillShape),
+    )
 }
 
 @Composable
-private fun RowScope.GlassInspectButton(onInspect: () -> Unit) {
+private fun RowScope.NavTab(item: NavItem, selected: Boolean, onClick: () -> Unit) {
     val colors = MaisTheme.colors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val pressed by interaction.collectIsPressedAsState()
+    val halo by animateFloatAsState(
+        when {
+            selected -> 0f
+            pressed -> 1f
+            hovered -> 0.6f
+            else -> 0f
+        },
+        maisTween(),
+        label = "navHalo",
+    )
     val scale by animateFloatAsState(
         when {
             pressed -> 0.9f
-            hovered -> 1.08f
+            hovered && !selected -> 1.06f
             else -> 1f
         },
-        maisSpring(),
-        label = "inspectScale",
+        maisSpring(dampingRatio = 0.6f),
+        label = "navScale",
     )
-    val glow by animateFloatAsState(if (hovered || pressed) 1f else 0f, maisTween(), label = "inspectGlow")
-    val tilt by animateFloatAsState(if (hovered && !pressed) -12f else 0f, maisSpring(), label = "inspectTilt")
-    val raise = 22.dp
+    val lift by animateDpAsState(if (hovered && !pressed && !selected) (-3).dp else 0.dp, maisSpring(dampingRatio = 0.6f), label = "navLift")
+    val iconScale by animateFloatAsState(if (selected) 1.12f else 1f, maisSpring(dampingRatio = 0.45f), label = "navIcon")
+    val tint by animateColorAsState(
+        when {
+            selected -> colors.onKernel
+            hovered || pressed -> colors.ink
+            else -> colors.inkMuted
+        },
+        maisTween(),
+        label = "navTint",
+    )
+    val haloColor = colors.ink
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         modifier = Modifier
             .weight(1f)
-            .padding(bottom = 8.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    val shift = raise.roundToPx()
-                    layout(placeable.width, placeable.height - shift) { placeable.place(0, -shift) }
-                }
-                .size(60.dp),
-        ) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        val ring = 1f + 0.3f * glow
-                        scaleX = ring
-                        scaleY = ring
-                        alpha = glow
-                    }
-                    .background(colors.kernel.copy(alpha = 0.3f), CircleShape),
+            .heightIn(min = 76.dp)
+            .hoverable(interaction)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = if (item.route == "camera") Role.Button else Role.Tab,
+                onClick = onClick,
             )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .matchParentSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .shadow(elevation = 10.dp, shape = CircleShape, ambientColor = colors.kernelDeep, spotColor = colors.kernelDeep)
-                    .clip(CircleShape)
-                    .background(colors.kernel)
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.35f), Color.Transparent, colors.kernelDeep.copy(alpha = 0.35f))))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-                    .hoverable(interaction)
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onInspect),
-            ) {
-                Icon(
-                    MaisIcons.Camera,
-                    contentDescription = "Inspect corn",
-                    tint = colors.onKernel,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer { rotationZ = tilt },
-                )
+            .semantics { this.selected = selected }
+            .drawBehind {
+                if (halo > 0f) {
+                    val radius = min(size.width - 4.dp.toPx(), size.height) / 2f
+                    drawCircle(haloColor.copy(alpha = 0.13f * halo), radius * (0.72f + 0.28f * halo))
+                }
             }
-        }
-        Text("Inspect", style = MaterialTheme.typography.labelMedium, color = colors.ink, maxLines = 1)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = lift.toPx()
+            }
+            .padding(vertical = 10.dp),
+    ) {
+        Icon(
+            item.icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .size(26.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
+        )
+        Text(
+            item.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -391,21 +356,23 @@ fun BrandNavBar(
     modifier: Modifier = Modifier,
     backdrop: GlassBackdrop? = null,
 ) {
-    val shape = RoundedCornerShape(32.dp)
+    val selectedIndex = NavItems.indexOfFirst { it.route == selectedRoute }.coerceAtLeast(0)
     Box(
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
     ) {
-        GlassPane(backdrop, shape, Modifier.matchParentSize())
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            GlassNavTab("Harvest", MaisIcons.Harvest, selectedRoute == "harvest") { onSelect("harvest") }
-            GlassInspectButton(onInspect)
-            GlassNavTab("History", MaisIcons.History, selectedRoute == "history") { onSelect("history") }
+        GlassPane(backdrop, PillShape, Modifier.matchParentSize().padding(vertical = 6.dp))
+        Box(Modifier.padding(horizontal = 6.dp)) {
+            NavIndicator(selectedIndex, NavItems.size, Modifier.matchParentSize())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NavItems.forEachIndexed { index, item ->
+                    NavTab(item, selected = index == selectedIndex) {
+                        if (item.route == "camera") onInspect() else onSelect(item.route)
+                    }
+                }
+            }
         }
     }
 }

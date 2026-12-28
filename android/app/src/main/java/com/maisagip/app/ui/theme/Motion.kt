@@ -4,7 +4,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +33,10 @@ object MaisMotion {
 @Composable
 fun <T> maisTween(durationMillis: Int = MaisMotion.STANDARD, delayMillis: Int = 0, easing: Easing = MaisMotion.Standard): FiniteAnimationSpec<T> =
     if (LocalReducedMotion.current) snap() else tween(durationMillis, delayMillis, easing)
+
+@Composable
+fun <T> maisSpring(dampingRatio: Float = 0.55f, stiffness: Float = Spring.StiffnessMediumLow): FiniteAnimationSpec<T> =
+    if (LocalReducedMotion.current) snap() else spring(dampingRatio = dampingRatio, stiffness = stiffness)
 
 fun Modifier.enterOnce(index: Int = 0, offsetDp: Int = 12): Modifier = composed {
     val reduced = LocalReducedMotion.current

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,13 +26,21 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.maisagip.app.R
 import com.maisagip.app.ui.theme.LocalReducedMotion
 import com.maisagip.app.ui.theme.MaisTheme
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 enum class EarVariant { Full, Mark, Unknown }
 
@@ -198,4 +207,31 @@ fun CornEarIllustration(
             }
         }
     }
+}
+
+@Composable
+fun RotatingCornEar(contentDescription: String?, modifier: Modifier = Modifier) {
+    val reduced = LocalReducedMotion.current
+    val phase = if (reduced) {
+        null
+    } else {
+        rememberInfiniteTransition(label = "cornTurn").animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(6400, easing = LinearEasing), RepeatMode.Restart),
+            label = "cornTurnPhase",
+        )
+    }
+    Image(
+        painter = painterResource(R.drawable.corn_ear),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        modifier = modifier.graphicsLayer {
+            val angle = phase?.value ?: 0f
+            cameraDistance = 14f * density
+            rotationY = 24f * sin(angle)
+            rotationZ = 1.5f * sin(angle + 0.8f)
+            translationY = -2.dp.toPx() * cos(angle * 2f)
+        },
+    )
 }

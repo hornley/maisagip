@@ -3,6 +3,11 @@ package com.maisagip.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,23 +40,23 @@ import com.maisagip.app.ui.components.EarVariant
 import com.maisagip.app.ui.components.EmptyState
 import com.maisagip.app.ui.components.GradeBadge
 import com.maisagip.app.ui.components.BadgeSize
-import com.maisagip.app.ui.components.GradeCountLabel
 import com.maisagip.app.ui.components.GradeKind
 import com.maisagip.app.ui.components.GradeOrder
+import com.maisagip.app.ui.components.GradePieChart
+import com.maisagip.app.ui.components.GradePieLegend
 import com.maisagip.app.ui.components.InfoChip
 import com.maisagip.app.ui.components.KernelBar
-import com.maisagip.app.ui.components.KernelTexture
 import com.maisagip.app.ui.components.MaisCard
+import com.maisagip.app.ui.components.PieSlice
 import com.maisagip.app.ui.components.PrimaryButton
-import com.maisagip.app.ui.components.QuietButton
 import com.maisagip.app.ui.components.SectionTitle
 import com.maisagip.app.ui.components.gradeKindOf
 import com.maisagip.app.ui.components.isLargeText
+import com.maisagip.app.ui.components.rememberGradePieState
 import com.maisagip.app.ui.icons.MaisIcons
 import com.maisagip.app.ui.preview.MaisPreviews
 import com.maisagip.app.ui.preview.PreviewData
 import com.maisagip.app.ui.preview.PreviewSurface
-import com.maisagip.app.ui.theme.HuskShape
 import com.maisagip.app.ui.theme.MaisTheme
 import com.maisagip.app.ui.theme.SmallKernelShape
 import com.maisagip.app.ui.theme.enterOnce
@@ -88,12 +93,12 @@ fun HarvestHomeScreen(
             return@LazyColumn
         }
         item { HarvestHero(harvest, results, batches.size) }
-        item { PrimaryButton("Inspect corn", onInspect, Modifier.fillMaxWidth(), icon = MaisIcons.Camera, minHeight = 64.dp) }
+        item { PrimaryButton("Start new harvest", onStartNextHarvest, Modifier.fillMaxWidth(), minHeight = 60.dp) }
         if (results.isEmpty()) {
             item {
                 EmptyState(
-                    title = "Your first ear starts here",
-                    body = "Lay ears in one layer on a tray with space between them, then tap Inspect corn.",
+                    title = "Your first corn ear starts here",
+                    body = "Lay corn ears in one layer on a tray with space between them, then tap Inspect below.",
                 )
             }
         } else {
@@ -102,43 +107,79 @@ fun HarvestHomeScreen(
                 BatchCard(batch, onClick = { onOpenResult(batch.first()) }, modifier = Modifier.enterOnce(index))
             }
         }
-        item {
-            QuietButton("Start a new harvest", onStartNextHarvest, Modifier.fillMaxWidth())
-        }
     }
 }
+
+private val HarvestHeroShape = RoundedCornerShape(topStart = 14.dp, topEnd = 40.dp, bottomEnd = 14.dp, bottomStart = 40.dp)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HarvestHero(harvest: HarvestEntity, results: List<EarResultEntity>, batchCount: Int) {
     val colors = MaisTheme.colors
     val reviewCount = results.count { it.needsReinspection }
-    val counts = listOf(harvest.extraCount, harvest.classICount, harvest.classIICount, harvest.rejectCount, reviewCount)
-    MaisCard(color = colors.hero, shape = HuskShape, modifier = Modifier.fillMaxWidth()) {
-        Box {
-            KernelTexture(Modifier.matchParentSize(), alpha = 0.18f, reach = 160.dp)
-            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("STARTED ${dateLabel(harvest.startedAtMillis).uppercase()}", style = MaterialTheme.typography.labelSmall, color = colors.kernel)
-                FlowRow(
-                    verticalArrangement = Arrangement.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.semantics(mergeDescendants = true) {},
-                ) {
-                    AnimatedCount(
-                        harvest.earCount,
-                        if (isLargeText()) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge,
-                        colors.onHero,
-                    )
-                    Text(
-                        if (harvest.earCount == 1) "ear graded" else "ears graded",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.onHero.copy(alpha = 0.85f),
-                        modifier = Modifier.align(Alignment.Bottom).padding(bottom = 10.dp),
-                    )
-                }
-                KernelBar(counts, onDark = true)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GradeOrder.take(4).forEachIndexed { index, kind -> GradeCountLabel(kind, counts[index], onDark = true) }
+    val slices = remember(harvest.extraCount, harvest.classICount, harvest.classIICount, harvest.rejectCount) {
+        listOf(
+            PieSlice(GradeKind.Extra, harvest.extraCount),
+            PieSlice(GradeKind.ClassI, harvest.classICount),
+            PieSlice(GradeKind.ClassII, harvest.classIICount),
+            PieSlice(GradeKind.Reject, harvest.rejectCount),
+        )
+    }
+    val shownCount = slices.sumOf { it.count }
+    val pieState = rememberGradePieState()
+    val large = isLargeText()
+    val caption = when {
+        shownCount == 0 -> "No ears graded yet"
+        shownCount == harvest.earCount -> "$shownCount ${if (shownCount == 1) "ear" else "ears"} shown"
+        else -> "$shownCount of ${harvest.earCount} ears shown"
+    }
+    val count: @Composable () -> Unit = {
+        FlowRow(
+            verticalArrangement = Arrangement.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.semantics(mergeDescendants = true) {},
+        ) {
+            AnimatedCount(
+                harvest.earCount,
+                if (large) MaterialTheme.typography.displayMedium else MaterialTheme.typography.displayLarge,
+                colors.onHero,
+            )
+            Text(
+                if (harvest.earCount == 1) "ear graded" else "ears graded",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.onHero.copy(alpha = 0.85f),
+                modifier = Modifier.align(Alignment.Bottom).padding(bottom = 10.dp),
+            )
+        }
+    }
+    MaisCard(
+        color = colors.hero,
+        shape = HarvestHeroShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(14.dp, HarvestHeroShape, ambientColor = colors.heroDeep, spotColor = colors.heroDeep),
+    ) {
+        BoxWithConstraints(Modifier.background(Brush.verticalGradient(listOf(colors.hero, colors.heroDeep)))) {
+            val roomy = maxWidth >= 340.dp
+            val pieSize = if (roomy) 148.dp else 132.dp
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Started ${heroDateLabel(harvest.startedAtMillis)}", style = MaterialTheme.typography.labelMedium, color = colors.kernel)
+                if (large) {
+                    count()
+                    GradePieChart(slices, pieState, Modifier.size(pieSize).align(Alignment.CenterHorizontally), gapColor = colors.hero)
+                    Text(caption, style = MaterialTheme.typography.bodySmall, color = colors.onHero.copy(alpha = 0.75f), modifier = Modifier.align(Alignment.CenterHorizontally))
+                    GradePieLegend(slices, pieState, Modifier.offset(x = (-8).dp))
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            count()
+                            GradePieLegend(slices, pieState, Modifier.offset(x = (-8).dp))
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            GradePieChart(slices, pieState, Modifier.size(pieSize), gapColor = colors.hero)
+                            Text(caption, style = MaterialTheme.typography.bodySmall, color = colors.onHero.copy(alpha = 0.75f))
+                        }
+                    }
                 }
                 Text(
                     "$batchCount ${if (batchCount == 1) "batch" else "batches"} · $reviewCount to review",
@@ -149,6 +190,8 @@ private fun HarvestHero(harvest: HarvestEntity, results: List<EarResultEntity>, 
         }
     }
 }
+
+private fun heroDateLabel(epochMillis: Long): String = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMillis))
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

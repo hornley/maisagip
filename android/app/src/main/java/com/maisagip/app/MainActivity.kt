@@ -22,12 +22,17 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import com.maisagip.app.ui.components.BrandLogo
 import com.maisagip.app.ui.components.BrandNavBar
 import com.maisagip.app.ui.components.glassBackdropSource
 import com.maisagip.app.ui.components.rememberGlassBackdrop
 import com.maisagip.app.ui.theme.MaisMotion
 import com.maisagip.app.ui.theme.maisTween
 import com.maisagip.app.ui.components.BrandTopBar
+import com.maisagip.app.ui.components.BrandWordmark
+import com.maisagip.app.ui.theme.BrandColors
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.maisagip.app.ui.components.KernelLoader
 import com.maisagip.app.ui.components.RoundIconButton
 import com.maisagip.app.ui.icons.MaisIcons
@@ -91,6 +96,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
+    val isGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
     val inspectionInProgress = inspectionState is InspectionUiState.Running
     var confirmRollover by remember { mutableStateOf(false) }
     var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
@@ -186,7 +192,17 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 when (route) {
                     "harvest" -> BrandTopBar(
                         title = "Your harvest",
-                        eyebrow = greeting,
+                        eyebrow = if (isGuest) "$greeting, guest" else greeting,
+                        leading = {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                BrandLogo(height = 40.dp, onDark = MaisTheme.colors.isDark)
+                                BrandWordmark(
+                                    color = if (MaisTheme.colors.isDark) BrandColors.WordmarkOnDark else BrandColors.WordmarkOnPaper,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        },
                         actions = {
                             RoundIconButton(MaisIcons.Settings, "Settings", { navController.navigate("settings") { launchSingleTop = true } })
                         },
