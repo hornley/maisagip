@@ -174,8 +174,11 @@ fun EmptyState(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            KernelTexture(Modifier.size(width = 200.dp, height = 150.dp), color = colors.kernel, alpha = 0.22f, reach = 180.dp)
-            CornEarIllustration(illustration, Modifier.size(width = 96.dp, height = 128.dp), variant = variant)
+            if (variant == EarVariant.Full) {
+                RotatingCornEar(illustration, Modifier.size(width = 96.dp, height = 152.dp))
+            } else {
+                CornEarIllustration(illustration, Modifier.size(width = 96.dp, height = 128.dp), variant = variant)
+            }
         }
         Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
         Text(body, style = MaterialTheme.typography.bodyLarge, color = colors.inkMuted, textAlign = TextAlign.Center)

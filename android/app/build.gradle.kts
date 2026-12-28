@@ -30,6 +30,12 @@ android {
     androidResources {
         noCompress += "onnx"
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 kotlin {
@@ -106,5 +112,5 @@ val verifyBundledModels = tasks.register("verifyBundledModels") {
 }
 
 tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("Assets")) dependsOn(verifyBundledModels)
+    if (name.matches(Regex("package(Debug|Release)(Bundle)?"))) dependsOn(verifyBundledModels)
 }

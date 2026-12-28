@@ -17,14 +17,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import com.maisagip.app.ui.components.BrandLogo
 import com.maisagip.app.ui.components.BrandNavBar
+import com.maisagip.app.ui.components.glassBackdropSource
+import com.maisagip.app.ui.components.rememberGlassBackdrop
+import com.maisagip.app.ui.theme.MaisMotion
+import com.maisagip.app.ui.theme.maisTween
 import com.maisagip.app.ui.components.BrandTopBar
+import com.maisagip.app.ui.components.BrandWordmark
+import com.maisagip.app.ui.theme.BrandColors
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.maisagip.app.ui.components.KernelLoader
 import com.maisagip.app.ui.components.RoundIconButton
 import com.maisagip.app.ui.icons.MaisIcons
 import com.maisagip.app.ui.theme.MaisTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,11 +59,15 @@ import com.maisagip.app.ui.BatchResultScreen
 import com.maisagip.app.ui.CameraCaptureScreen
 import com.maisagip.app.ui.EarResultScreen
 import com.maisagip.app.ui.HarvestHistoryScreen
+import com.maisagip.app.ui.CreateAccountScreen
 import com.maisagip.app.ui.HarvestHomeScreen
 import com.maisagip.app.ui.InspectionScreen
+import com.maisagip.app.ui.LoginScreen
 import com.maisagip.app.perf.PerformancePanel
 import com.maisagip.app.ui.SettingsScreen
 import com.maisagip.app.ui.WelcomeScreen
+import com.maisagip.app.ui.components.AuthRoutes
+import com.maisagip.app.ui.components.AuthSystemBarIcons
 import com.maisagip.app.ui.theme.MaisagipTheme
 
 class MainActivity : ComponentActivity() {
@@ -77,7 +96,7 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
     val inspectionState by viewModel.inspectionState.collectAsStateWithLifecycle()
     val operationError by viewModel.operationError.collectAsStateWithLifecycle()
     val confidence by viewModel.confidenceThreshold.collectAsStateWithLifecycle()
-    val hasContinuedAsGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
+    val isGuest by viewModel.hasContinuedAsGuest.collectAsStateWithLifecycle()
     val inspectionInProgress = inspectionState is InspectionUiState.Running
     var confirmRollover by remember { mutableStateOf(false) }
     var freshBatch by rememberSaveable { mutableStateOf<String?>(null) }
@@ -127,6 +146,11 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
 
     val tabs = listOf("harvest", "history")
     val isTab = route in tabs
+    val showNavBar = route !in AuthRoutes && isTab
+    val glassBackdrop = rememberGlassBackdrop()
+    var lastTabRoute by remember { mutableStateOf("harvest") }
+    SideEffect { if (isTab) lastTabRoute = route }
+    val navRoute = if (isTab) route else lastTabRoute
     val title = when (route) {
         "harvest" -> "Maisagip"
         "history" -> "History"
@@ -141,7 +165,15 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
         "batch/{id}" -> "Batch results"
         else -> "Maisagip"
     }
-    val showAppChrome = route != "welcome"
+    val showAppChrome = route !in AuthRoutes
+    AuthSystemBarIcons(route)
+    val enterAsGuest: () -> Unit = {
+        viewModel.continueAsGuest()
+        navController.navigate("harvest") {
+            popUpTo("welcome") { inclusive = true }
+            launchSingleTop = true
+        }
+    }
     val showTopBar = showAppChrome && route != "camera" && route.isNotEmpty()
     val greeting = remember {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -160,7 +192,17 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                 when (route) {
                     "harvest" -> BrandTopBar(
                         title = "Your harvest",
-                        eyebrow = greeting,
+                        eyebrow = if (isGuest) "$greeting, guest" else greeting,
+                        leading = {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                BrandLogo(height = 40.dp, onDark = MaisTheme.colors.isDark)
+                                BrandWordmark(
+                                    color = if (MaisTheme.colors.isDark) BrandColors.WordmarkOnDark else BrandColors.WordmarkOnPaper,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        },
                         actions = {
                             RoundIconButton(MaisIcons.Settings, "Settings", { navController.navigate("settings") { launchSingleTop = true } })
                         },
@@ -176,8 +218,14 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
             }
         },
         bottomBar = {
-            if (showAppChrome && isTab) BrandNavBar(
-                selectedRoute = route,
+            AnimatedVisibility(
+                visible = showNavBar,
+                enter = slideInVertically(maisTween(MaisMotion.EMPHASIZED, easing = MaisMotion.Decelerate)) { it } + fadeIn(maisTween()),
+                exit = slideOutVertically(maisTween()) { it } + fadeOut(maisTween(MaisMotion.QUICK)),
+            ) {
+                BrandNavBar(
+                backdrop = glassBackdrop,
+                selectedRoute = navRoute,
                 onSelect = { tabRoute ->
                     navController.navigate(tabRoute) {
                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -189,20 +237,32 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                     viewModel.clearInspectionState()
                     navController.navigate("camera") { launchSingleTop = true }
                 },
-            )
+                )
+            }
         },
     ) { padding ->
-        NavHost(navController = navController, startDestination = if (hasContinuedAsGuest) "harvest" else "welcome", modifier = if (showAppChrome) Modifier.padding(padding) else Modifier) {
+        val navClearance = if (showNavBar) padding.calculateBottomPadding() else 0.dp
+        NavHost(
+            navController = navController,
+            startDestination = "welcome",
+            modifier = (if (showAppChrome) Modifier.padding(top = padding.calculateTopPadding()) else Modifier)
+                .glassBackdropSource(glassBackdrop, showNavBar),
+        ) {
             composable("welcome") {
                 WelcomeScreen(
-                    onContinueAsGuest = {
-                        viewModel.continueAsGuest()
-                        navController.navigate("harvest") {
-                            popUpTo("welcome") { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    },
+                    onLogin = { navController.navigate("login") { launchSingleTop = true } },
+                    onCreateAccount = { navController.navigate("signup") { launchSingleTop = true } },
+                    onContinueAsGuest = enterAsGuest,
                 )
+            }
+            composable("login") {
+                LoginScreen(
+                    onCreateAccount = { navController.navigate("signup") { launchSingleTop = true } },
+                    onContinueAsGuest = enterAsGuest,
+                )
+            }
+            composable("signup") {
+                CreateAccountScreen(onContinueAsGuest = enterAsGuest)
             }
             composable("harvest") {
                 HarvestHomeScreen(
@@ -217,9 +277,10 @@ private fun MaisagipAppContent(viewModel: MainViewModel = viewModel()) {
                         if (harvest == null) viewModel.startHarvest() else confirmRollover = true
                     },
                     onOpenResult = { result -> navController.navigate("batch/${result.id}") },
+                    bottomClearance = navClearance,
                 )
             }
-            composable("history") { HarvestHistoryScreen(history) }
+            composable("history") { HarvestHistoryScreen(history, bottomClearance = navClearance) }
             composable("settings") {
                 SettingsScreen(confidence, viewModel::setConfidenceThreshold) { PerformancePanel(viewModel) }
             }
